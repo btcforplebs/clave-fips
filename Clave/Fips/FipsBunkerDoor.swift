@@ -12,9 +12,13 @@ private let logger = Logger(subsystem: "dev.nostr.clave", category: "fips-door")
 /// NIP-46 client sends (REQ, EVENT, CLOSE), so clients keep their library:
 /// - EVENT: only kind:24133 addressed (`p`) to an account on this phone is
 ///   taken, and goes straight to `LightSigner`. Anything else is refused.
-/// - REQ: only gets this signer's own answers, as they are made.
-/// Nothing is stored or forwarded. Answers no subscription took yet are held
-/// for `bufferTTL`, so a client that reconnects mid-request still gets them.
+/// - REQ: only gets answers for clients this connection has proved it is:
+///   an answer goes only to connections that sent a fresh, verified 24133
+///   signed by the client it answers (Tron, #3816 review item 3).
+/// Nothing is stored or forwarded. Answers no such connection took yet are
+/// held for `bufferTTL` and replayed only to a connection that proves that
+/// client, so a client that reconnects mid-request still gets them.
+/// Each connection has at most `maxInFlight` requests being signed at once.
 nonisolated final class FipsBunkerDoor: @unchecked Sendable {
     static let shared = FipsBunkerDoor()
 
@@ -23,12 +27,18 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
     static let maxMessageBytes = 512 * 1024
     static let bufferTTL: TimeInterval = 120
     static let maxBuffered = 64
+    static let maxInFlight = 8
+    /// A request older or newer than this is refused (no replays of old ones).
+    static let maxSkew: Double = 120
 
     private let queue = DispatchQueue(label: "dev.nostr.clave.fips-door")
     private var listener: NWListener?
     private var conns: [ObjectIdentifier: Conn] = [:]
     private var held: [(at: Date, event: [String: Any])] = []
     private var boundPort: UInt16 = 0
+    /// Request ids taken recently: a replayed request proves nothing.
+    private var seenIds: [String] = []
+    private var seenSet: Set<String> = []
 
     /// Requests taken, for the Settings row.
     private(set) var requestsTaken = 0
@@ -36,6 +46,9 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
     private final class Conn {
         let nw: NWConnection
         var subs: [String: [[String: Any]]] = [:]
+        /// Client pubkeys this connection sent a verified, fresh request from.
+        var clients: Set<String> = []
+        var inFlight = 0
         init(_ nw: NWConnection) { self.nw = nw }
     }
 
@@ -145,7 +158,7 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
             let filters = msg.dropFirst(2).compactMap { $0 as? [String: Any] }
             c.subs[sub] = filters
             send(["EOSE", sub], to: c)
-            replayHeld(sub: sub, filters: filters, to: c)
+            replayHeld(to: c)
         case "CLOSE":
             if msg.count >= 2, let sub = msg[1] as? String { c.subs[sub] = nil }
         case "EVENT":
@@ -163,38 +176,67 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         }
     }
 
-    /// A kind:24133 request for an account on this phone goes to the signer.
+    /// A kind:24133 request for an account on this phone goes to the signer,
+    /// once its signature checks and it is fresh and not a replay.
     private func take(_ ev: [String: Any], from c: Conn) {
         let id = ev["id"] as? String ?? ""
         let kind = (ev["kind"] as? Int) ?? (ev["kind"] as? NSNumber)?.intValue ?? -1
         guard kind == 24133 else {
             send(["OK", id, false, "blocked: this is a NIP-46 signer, not a relay"], to: c); return
         }
+        let at = (ev["created_at"] as? Double) ?? Double(ev["created_at"] as? Int ?? 0)
+        guard abs(Date().timeIntervalSince1970 - at) <= Self.maxSkew else {
+            send(["OK", id, false, "invalid: created_at too far from now"], to: c); return
+        }
+        guard !id.isEmpty, !seenSet.contains(id) else {
+            send(["OK", id, false, "duplicate: already taken"], to: c); return
+        }
+        guard c.inFlight < Self.maxInFlight else {
+            send(["OK", id, false, "rate-limited: too many requests in flight"], to: c); return
+        }
         let target = Self.pTags(ev).first { SharedKeychain.loadNsec(for: $0) != nil }
         guard let target else {
             send(["OK", id, false, "blocked: not addressed to a signer on this phone"], to: c); return
         }
-        send(["OK", id, true, ""], to: c)
-        requestsTaken += 1
-        Task.detached(priority: .userInitiated) {
+        c.inFlight += 1
+        remember(id)
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let valid = await MainActor.run { LightEvent.verify(event: ev) }
+            guard let self else { return }
+            self.queue.async {
+                guard valid, let client = (ev["pubkey"] as? String)?.lowercased() else {
+                    c.inFlight -= 1
+                    self.send(["OK", id, false, "invalid: bad signature"], to: c)
+                    return
+                }
+                c.clients.insert(client)
+                self.requestsTaken += 1
+                self.send(["OK", id, true, ""], to: c)
+                self.replayHeld(to: c)
+            }
+            guard valid else { return }
             await FipsDoorDispatch.process(ev, signerPubkey: target)
+            self.queue.async { c.inFlight -= 1 }
+        }
+    }
+
+    private func remember(_ id: String) {
+        seenIds.append(id)
+        seenSet.insert(id)
+        if seenIds.count > 1024 {
+            let old = seenIds.removeFirst()
+            seenSet.remove(old)
         }
     }
 
     // MARK: - Answers
 
-    /// Hands a signed answer to every subscription that wants it; held for a
-    /// reconnecting client when none does. True when sent or held.
+    /// Hands a signed answer to the connections that proved its client (its
+    /// `p` tag), on their matching subscriptions; held for a reconnecting
+    /// client when none took it. True when sent or held.
     func deliver(_ event: [String: Any]) async -> Bool {
         queue.sync {
-            var sent = false
-            for c in conns.values {
-                for (sub, filters) in c.subs where Self.matches(event, filters) {
-                    send(["EVENT", sub, event], to: c)
-                    sent = true
-                }
-            }
-            if !sent {
+            if !send(event, toProven: conns.values) {
                 held.removeAll { Date().timeIntervalSince($0.at) > Self.bufferTTL }
                 held.append((Date(), event))
                 if held.count > Self.maxBuffered { held.removeFirst(held.count - Self.maxBuffered) }
@@ -203,13 +245,23 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         }
     }
 
-    private func replayHeld(sub: String, filters: [[String: Any]], to c: Conn) {
+    /// Held answers whose client `c` has proved, on its matching subs.
+    private func replayHeld(to c: Conn) {
         held.removeAll { Date().timeIntervalSince($0.at) > Self.bufferTTL }
-        var left: [(at: Date, event: [String: Any])] = []
-        for h in held {
-            if Self.matches(h.event, filters) { send(["EVENT", sub, h.event], to: c) } else { left.append(h) }
+        held = held.filter { !send($0.event, toProven: [c]) }
+    }
+
+    @discardableResult
+    private func send<S: Sequence>(_ event: [String: Any], toProven candidates: S) -> Bool where S.Element == Conn {
+        guard let client = Self.pTags(event).first else { return false }
+        var sent = false
+        for c in candidates where c.clients.contains(client) {
+            for (sub, filters) in c.subs where Self.matches(event, filters) {
+                send(["EVENT", sub, event], to: c)
+                sent = true
+            }
         }
-        held = left
+        return sent
     }
 
     // MARK: - Pure helpers

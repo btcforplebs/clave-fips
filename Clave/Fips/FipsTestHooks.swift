@@ -1,28 +1,35 @@
 import Foundation
 
 #if DEBUG
-/// Debug-only hooks for the simulator proof (`scripts/fips-e2e/`):
-/// - `CLAVE_TEST_NSEC`: import this throwaway key at launch if no account exists.
-/// - Once the node is up, the pairing link is written to
-///   `Documents/fips-bunker-uri.txt` in the app container.
-/// Never set in a release build: the whole file is DEBUG.
+/// Debug-only hooks for the simulator proof:
+/// - `CLAVE_TEST_NSEC`: throwaway keys (comma-separated) imported at launch
+///   when missing; the first stays the current account.
+/// - Once the node is up, each account's current pairing link is written to
+///   `Documents/fips-bunker-uri-<pubkey hex>.txt` every second for 10
+///   minutes, so a test sees the fresh secret after each pairing uses one.
+/// Never in a release build: the whole file is DEBUG.
 @MainActor
 enum FipsTestHooks {
     static func run(_ appState: AppState) {
         let env = ProcessInfo.processInfo.environment
-        if let nsec = env["CLAVE_TEST_NSEC"], !nsec.isEmpty, !appState.isKeyImported {
-            _ = try? appState.addAccount(nsec: nsec)
-        }
-        guard env["CLAVE_TEST_NSEC"] != nil else { return }
+        guard let raw = env["CLAVE_TEST_NSEC"], !raw.isEmpty else { return }
+        let nsecs = raw.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
+        for nsec in nsecs { _ = try? appState.addAccount(nsec: nsec) }
+        // Adding switches to the added key; the first one stays current.
+        _ = try? appState.addAccount(nsec: nsecs[0])
         Task { @MainActor in
             await FipsSignerNode.shared.start()
-            for _ in 0..<50 {
-                if let uri = appState.bunkerURI(for: appState.signerPubkeyHex), !uri.isEmpty {
-                    let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                    try? uri.write(to: dir.appendingPathComponent("fips-bunker-uri.txt"), atomically: true, encoding: .utf8)
-                    return
+            let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            for _ in 0..<600 {
+                for account in appState.accounts {
+                    if let uri = appState.bunkerURI(for: account.pubkeyHex), !uri.isEmpty {
+                        let f = dir.appendingPathComponent("fips-bunker-uri-\(account.pubkeyHex).txt")
+                        if (try? String(contentsOf: f, encoding: .utf8)) != uri {
+                            try? uri.write(to: f, atomically: true, encoding: .utf8)
+                        }
+                    }
                 }
-                try? await Task.sleep(nanoseconds: 200_000_000)
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
     }

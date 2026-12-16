@@ -5,10 +5,12 @@ import Foundation
 ///     bunker://<signer-pubkey-hex>?fips=<node-npub>&fips_addr=<ip:port>&secret=<s>
 ///
 /// `fips` is the signer's FIPS node (its own key, never the Nostr key).
-/// `fips_addr` (repeatable) is a UDP address the client dials directly; with
-/// none, the client finds the node through the mesh. Pure, for tests.
+/// `fips_addr` (repeatable) is a UDP address the client dials directly. At
+/// least one is required: clients refuse a link without one rather than fall
+/// back to relays, so with no address there is no link. Pure, for tests.
 nonisolated enum FipsPairing {
-    static func bunkerURI(signerPubkey: String, nodeNpub: String, addrs: [String], secret: String) -> String {
+    static func bunkerURI(signerPubkey: String, nodeNpub: String, addrs: [String], secret: String) -> String? {
+        guard !addrs.isEmpty else { return nil }
         var c = URLComponents()
         c.scheme = "bunker"
         c.host = signerPubkey
@@ -17,7 +19,7 @@ nonisolated enum FipsPairing {
         items.append(URLQueryItem(name: "secret", value: secret))
         c.queryItems = items
         // "bunker://host?..." — URLComponents writes "bunker://<host>?…"
-        return c.string ?? "bunker://\(signerPubkey)"
+        return c.string
     }
 
     /// `host:port` for each address, IPv6 bracketed.
