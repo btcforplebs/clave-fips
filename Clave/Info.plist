@@ -2,10 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>remote-notification</string>
-	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Authenticate to view or export your secret key</string>
 	<key>NSCameraUsageDescription</key>
@@ -16,18 +12,10 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.docnr.clave.nostrconnect</string>
+			<string>dev.nostr.clavefips</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>nostrconnect</string>
-			</array>
-		</dict>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>com.docnr.clave.clave</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>clave</string>
+				<string>clavefips</string>
 			</array>
 		</dict>
 	</array>

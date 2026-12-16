@@ -2,19 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>aps-environment</key>
-	<string>production</string>
-	<key>com.apple.developer.associated-domains</key>
-	<array>
-		<string>applinks:clave.casa</string>
-	</array>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.dev.nostr.clave</string>
+		<string>group.dev.nostr.clavefips</string>
 	</array>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)dev.nostr.clave.shared</string>
+		<string>$(AppIdentifierPrefix)dev.nostr.clavefips.shared</string>
 	</array>
 </dict>
 </plist>

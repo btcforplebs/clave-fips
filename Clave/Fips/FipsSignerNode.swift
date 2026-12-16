@@ -27,7 +27,7 @@ final class FipsSignerNode {
     private(set) var udpPort: UInt16 = 0
     private(set) var addrs: [String] = []
 
-    private static let keychainService = "dev.nostr.clave.fips-node"
+    private static let keychainService = "dev.nostr.clavefips.fips-node"
     private static let keychainAccount = "node-nsec"
     private static let udpPortKey = "fipsNodeUDPPort"
 
@@ -66,7 +66,8 @@ final class FipsSignerNode {
         state = .off
     }
 
-    /// The pairing link for `signerPubkey`, or nil until the node is up.
+    /// The pairing link for `signerPubkey`, or nil until the node is up and has
+    /// an address to advertise.
     func bunkerURI(signerPubkey: String, secret: String) -> String? {
         guard state == .running, !nodeNpub.isEmpty else { return nil }
         return FipsPairing.bunkerURI(signerPubkey: signerPubkey, nodeNpub: nodeNpub, addrs: addrs, secret: secret)

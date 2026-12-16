@@ -1,8 +1,8 @@
 import Foundation
 
 enum SharedConstants {
-    static let appGroup = "group.dev.nostr.clave"
-    static let keychainService = "dev.nostr.clave.shared"
+    static let appGroup = "group.dev.nostr.clavefips"
+    static let keychainService = "dev.nostr.clavefips.shared"
     static let keychainAccount = "signer-nsec"
     static let relayURL = "wss://relay.powr.build"
     /// Base URL for the clave.casa kind:0 profile editor.

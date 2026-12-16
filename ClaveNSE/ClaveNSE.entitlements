@@ -4,11 +4,11 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.dev.nostr.clave</string>
+		<string>group.dev.nostr.clavefips</string>
 	</array>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)dev.nostr.clave.shared</string>
+		<string>$(AppIdentifierPrefix)dev.nostr.clavefips.shared</string>
 	</array>
 </dict>
 </plist>
