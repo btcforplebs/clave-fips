@@ -194,27 +194,36 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         guard c.inFlight < Self.maxInFlight else {
             send(["OK", id, false, "rate-limited: too many requests in flight"], to: c); return
         }
-        let target = Self.pTags(ev).first { SharedKeychain.loadNsec(for: $0) != nil }
-        guard let target else {
+        // Only the first `p` tag names the account: one keychain read per
+        // message, however many tags it carries.
+        guard let target = Self.pTags(ev).first, SharedKeychain.loadNsec(for: target) != nil else {
             send(["OK", id, false, "blocked: not addressed to a signer on this phone"], to: c); return
         }
         c.inFlight += 1
-        remember(id)
         Task.detached(priority: .userInitiated) { [weak self] in
             let valid = await MainActor.run { LightEvent.verify(event: ev) }
             guard let self else { return }
-            self.queue.async {
+            // Ids are remembered only once verified, so junk cannot push a
+            // real request out of the seen list.
+            let taken: Bool = self.queue.sync {
                 guard valid, let client = (ev["pubkey"] as? String)?.lowercased() else {
                     c.inFlight -= 1
                     self.send(["OK", id, false, "invalid: bad signature"], to: c)
-                    return
+                    return false
                 }
+                guard !self.seenSet.contains(id) else {
+                    c.inFlight -= 1
+                    self.send(["OK", id, false, "duplicate: already taken"], to: c)
+                    return false
+                }
+                self.remember(id)
                 c.clients.insert(client)
                 self.requestsTaken += 1
                 self.send(["OK", id, true, ""], to: c)
                 self.replayHeld(to: c)
+                return true
             }
-            guard valid else { return }
+            guard taken else { return }
             await FipsDoorDispatch.process(ev, signerPubkey: target)
             self.queue.async { c.inFlight -= 1 }
         }
