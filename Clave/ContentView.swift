@@ -12,6 +12,11 @@ struct ContentView: View {
             }
         }
         .environment(appState)
-        .onAppear { appState.loadState() }
+        .onAppear {
+            appState.loadState()
+            #if DEBUG
+            FipsTestHooks.run(appState)
+            #endif
+        }
     }
 }

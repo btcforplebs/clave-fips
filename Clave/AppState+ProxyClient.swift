@@ -47,6 +47,10 @@ extension AppState {
     /// per-signer success/failure timestamps via `SharedStorage` so the
     /// throttled wrapper knows which accounts need a retry.
     private func registerSignerWithProxy(signer signerPubkeyHex: String, completion: ((Bool, String) -> Void)? = nil) {
+        if FipsOnly.enabled {
+            completion?(false, FipsOnly.refusal)
+            return
+        }
         // Reload token from SharedDefaults in case it arrived after loadState()
         let token = SharedConstants.sharedDefaults.string(forKey: SharedConstants.deviceTokenKey) ?? ""
         if !token.isEmpty && deviceToken.isEmpty { deviceToken = token }
@@ -182,6 +186,7 @@ extension AppState {
     /// — the deleted account's pubkey kept receiving APNs pushes that NSE
     /// silently dropped (no nsec to sign with).
     func unregisterWithProxy(signer: String? = nil) {
+        if FipsOnly.enabled { return }
         let token = SharedConstants.sharedDefaults.string(forKey: SharedConstants.deviceTokenKey) ?? ""
         guard !token.isEmpty else { return }
 

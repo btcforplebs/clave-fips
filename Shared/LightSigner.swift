@@ -542,6 +542,9 @@ enum LightSigner {
             // nostrconnect handshake: publish to all already-connected URI relays.
             // Best-effort — accepted if at least one relay took the event.
             accepted = await publishResponseToRelays(responseRelays, event: eventDict)
+        } else if FipsResponseRoute.isDoor(responseRelayUrl) {
+            // Came in over FIPS: answer on the same door, never a relay.
+            accepted = await FipsResponseRoute.deliver(eventDict)
         } else {
             // Bunker/NSE path: publish to the relay the request came in on
             // (origin relay from push payload), falling back to the primary
@@ -1018,6 +1021,8 @@ enum LightSigner {
 
         if let responseRelays = responseRelays, !responseRelays.isEmpty {
             _ = await publishResponseToRelays(responseRelays, event: eventDict)
+        } else if FipsResponseRoute.isDoor(responseRelayUrl) {
+            _ = await FipsResponseRoute.deliver(eventDict)
         } else {
             let relayUrlString = responseRelayUrl ?? SharedConstants.relayURL
             let relay = LightRelay(url: relayUrlString)

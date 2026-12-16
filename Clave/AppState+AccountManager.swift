@@ -45,6 +45,10 @@ extension AppState {
         guard !pubkey.isEmpty else { return nil }
         let secret = SharedStorage.getBunkerSecret(for: pubkey)
         guard !secret.isEmpty else { return nil }
+        if FipsOnly.enabled {
+            // No relay in the link: the signer's FIPS node and its addresses.
+            return FipsSignerNode.shared.bunkerURI(signerPubkey: pubkey, secret: secret)
+        }
         var allowed = CharacterSet.urlQueryAllowed
         allowed.remove(charactersIn: ":/")
         let relay = SharedConstants.relayURL

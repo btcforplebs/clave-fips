@@ -84,6 +84,8 @@ extension AppState {
     /// fetchProfileIfNeeded() (current account, throttled) and
     /// refreshProfile(for:) (any account, on-demand from AccountDetailView).
     private func fetchProfile(for pubkey: String) async {
+        // FIPS-only: profiles come from relays, so they are never fetched.
+        if FipsOnly.enabled { return }
         let relays = [
             "wss://relay.powr.build",
             "wss://relay.damus.io",
