@@ -30,6 +30,11 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
     static let maxInFlight = 8
     /// A request older or newer than this is refused (no replays of old ones).
     static let maxSkew: Double = 120
+    /// A connection that has not sent a request from a paired client by
+    /// then is closed: idle sockets from any mesh peer must not fill the door
+    /// (12 mini safety run: 16 idle flows locked the paired client out).
+    /// `connect` with the secret pairs; the client's next request marks it.
+    static let proveWithin: TimeInterval = 10
 
     private let queue = DispatchQueue(label: "dev.nostr.clave.fips-door")
     private var listener: NWListener?
@@ -45,9 +50,14 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
 
     private final class Conn {
         let nw: NWConnection
+        let opened = Date()
         var subs: [String: [[String: Any]]] = [:]
         /// Client pubkeys this connection sent a verified, fresh request from.
         var clients: Set<String> = []
+        /// Set once a request from a client paired with that account came in:
+        /// such a connection is never closed for room or by the deadline.
+        /// A stranger's key proves nothing (anyone can sign a request).
+        var paired = false
         var inFlight = 0
         init(_ nw: NWConnection) { self.nw = nw }
     }
@@ -107,13 +117,26 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
     // MARK: - Connections (on `queue`)
 
     private func accept(_ nw: NWConnection) {
-        guard conns.count < Self.maxConnections else {
-            logger.warning("[door] full, refusing a connection")
-            nw.cancel()
-            return
+        if conns.count >= Self.maxConnections {
+            // Full: the oldest connection with no paired client makes room.
+            // Paired ones are never pushed out by a newcomer.
+            guard let (key, oldest) = conns.filter({ !$0.value.paired })
+                .min(by: { $0.value.opened < $1.value.opened }) else {
+                logger.warning("[door] full of proven clients, refusing a connection")
+                nw.cancel()
+                return
+            }
+            logger.notice("[door] full, closing the oldest unproven connection")
+            conns[key] = nil
+            oldest.nw.cancel()
         }
         let c = Conn(nw)
         conns[ObjectIdentifier(c)] = c
+        queue.asyncAfter(deadline: .now() + Self.proveWithin) { [weak self, weak c] in
+            guard let self, let c, !c.paired, self.conns[ObjectIdentifier(c)] != nil else { return }
+            self.conns[ObjectIdentifier(c)] = nil
+            c.nw.cancel()
+        }
         nw.stateUpdateHandler = { [weak self, weak c] state in
             guard let self, let c else { return }
             switch state {
@@ -224,6 +247,10 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
                 }
                 self.remember(id)
                 c.clients.insert(client)
+                if !c.paired, let account = Self.pTags(ev).first,
+                   SharedStorage.getClientPermissions(signer: account, client: client) != nil {
+                    c.paired = true
+                }
                 self.requestsTaken += 1
                 self.send(["OK", id, true, ""], to: c)
                 self.replayHeld(to: c)
