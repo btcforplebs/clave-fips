@@ -831,6 +831,7 @@ enum LightSigner {
     /// does NOT touch the retry queue (the caller owns that). 6s timeout so an
     /// NSE-context await can't approach the 30s extension budget.
     static func sendProxyUnpair(clientPubkey: String, signer: String) async -> Bool {
+        if FipsOnly.enabled { return false }  // no push proxy in the FIPS-only signer
         guard !signer.isEmpty, let nsec = SharedKeychain.loadNsec(for: signer) else { return false }
         let privateKey: Data
         do { privateKey = try Bech32.decodeNsec(nsec) } catch { return false }
