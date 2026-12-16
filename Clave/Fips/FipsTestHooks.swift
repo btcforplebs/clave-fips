@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 #if DEBUG
 /// Debug-only hooks for the simulator proof:
@@ -10,11 +11,15 @@ import Foundation
 /// - `CLAVE_TEST_APPROVE_ALL=1`: approve every pending request each second
 ///   through the same path as the Approve button (`performApprove`), and
 ///   append its id to `Documents/fips-approved.txt`.
+/// - `CLAVE_TEST_WIPE=1`: delete every account, every nsec and all signer
+///   state (the `SharedKV` items: pairings, clients, pending, outbox), then
+///   write what is left to `Documents/fips-wipe.txt`. Nothing else runs.
 /// Never in a release build: the whole file is DEBUG.
 @MainActor
 enum FipsTestHooks {
     static func run(_ appState: AppState) {
         let env = ProcessInfo.processInfo.environment
+        if env["CLAVE_TEST_WIPE"] == "1" { wipe(appState); return }
         guard let raw = env["CLAVE_TEST_NSEC"], !raw.isEmpty else { return }
         let nsecs = raw.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
         for nsec in nsecs { _ = try? appState.addAccount(nsec: nsec) }
@@ -50,6 +55,22 @@ enum FipsTestHooks {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
+    }
+
+    private static func wipe(_ appState: AppState) {
+        for account in appState.accounts { appState.deleteAccount(pubkey: account.pubkeyHex) }
+        for pk in SharedKeychain.listAllPubkeys() { SharedKeychain.deleteNsec(for: pk) }
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: SharedKV.service]
+        if let g = SharedKV.accessGroup { q[kSecAttrAccessGroup as String] = g }
+        let kvDelete = SecItemDelete(q as CFDictionary)
+        q[kSecReturnAttributes as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitAll
+        var out: CFTypeRef?
+        let kvLeft = SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? ((out as? [Any])?.count ?? 0) : 0
+        let report = "accounts=\(appState.accounts.count) keychainPubkeys=\(SharedKeychain.listAllPubkeys().count) kvDelete=\(kvDelete) kvLeft=\(kvLeft)\n"
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        try? report.write(to: dir.appendingPathComponent("fips-wipe.txt"), atomically: true, encoding: .utf8)
     }
 }
 #endif
