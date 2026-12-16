@@ -155,8 +155,7 @@ struct ClientDetailView: View {
 
     private func clientHeader(_ perms: ClientPermissions) -> some View {
         VStack(spacing: 12) {
-            if let imageURLString = perms.imageURL,
-               let url = URL(string: imageURLString) {
+            if let url = FipsOnly.remoteImageURL(perms.imageURL) {
                 AsyncImage(url: url) { phase in
                     switch phase {
                     case .success(let image):

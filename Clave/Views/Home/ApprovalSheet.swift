@@ -284,8 +284,7 @@ struct ApprovalSheet: View {
     /// self-asserted and carries no authority.
     @ViewBuilder
     private var callerAvatar: some View {
-        if let imageURLString = parsedURI.imageURL,
-           let url = URL(string: imageURLString) {
+        if let url = FipsOnly.remoteImageURL(parsedURI.imageURL) {
             AsyncImage(url: url) { phase in
                 switch phase {
                 case .success(let image):

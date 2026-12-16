@@ -85,8 +85,7 @@ struct OnboardingView: View {
     /// caption — the icon is self-asserted and carries no authority.
     @ViewBuilder
     private func callerAvatar(_ caller: NostrConnectParser.ParsedURI) -> some View {
-        if let imageURLString = caller.imageURL,
-           let url = URL(string: imageURLString) {
+        if let url = FipsOnly.remoteImageURL(caller.imageURL) {
             AsyncImage(url: url) { phase in
                 switch phase {
                 case .success(let image):
