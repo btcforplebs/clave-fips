@@ -13,3 +13,4 @@ build/
 
 # superpowers brainstorming scratch (visual companion mockups, session state)
 .superpowers/
+.build/

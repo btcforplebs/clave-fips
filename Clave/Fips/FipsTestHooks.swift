@@ -4,9 +4,12 @@ import Foundation
 /// Debug-only hooks for the simulator proof:
 /// - `CLAVE_TEST_NSEC`: throwaway keys (comma-separated) imported at launch
 ///   when missing; the first stays the current account.
-/// - Once the node is up, each account's current pairing link is written to
+/// - Once FIPS Node answers, each account's current pairing link is written to
 ///   `Documents/fips-bunker-uri-<pubkey hex>.txt` every second for 10
 ///   minutes, so a test sees the fresh secret after each pairing uses one.
+/// - `CLAVE_TEST_APPROVE_ALL=1`: approve every pending request each second
+///   through the same path as the Approve button (`performApprove`), and
+///   append its id to `Documents/fips-approved.txt`.
 /// Never in a release build: the whole file is DEBUG.
 @MainActor
 enum FipsTestHooks {
@@ -17,6 +20,21 @@ enum FipsTestHooks {
         for nsec in nsecs { _ = try? appState.addAccount(nsec: nsec) }
         // Adding switches to the added key; the first one stays current.
         _ = try? appState.addAccount(nsec: nsecs[0])
+        if env["CLAVE_TEST_APPROVE_ALL"] == "1" {
+            Task { @MainActor in
+                let f = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("fips-approved.txt")
+                for _ in 0..<600 {
+                    for req in SharedStorage.getPendingRequests() {
+                        let outcome = await AppState.performApprove(req)
+                        let line = "\(req.id) \(outcome)\n"
+                        let old = (try? String(contentsOf: f, encoding: .utf8)) ?? ""
+                        try? (old + line).write(to: f, atomically: true, encoding: .utf8)
+                    }
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+            }
+        }
         Task { @MainActor in
             await FipsSignerNode.shared.start()
             let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]

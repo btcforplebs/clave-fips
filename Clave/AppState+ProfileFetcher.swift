@@ -40,7 +40,7 @@ extension AppState {
     /// `.dat` (not `.jpg`) because we don't enforce the source
     /// content-type — the relay-fetched image could be PNG, WebP, etc.
     func cachedImageURL(for pubkeyHex: String) -> URL {
-        let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SharedConstants.appGroup)!
+        let container = SharedConstants.containerURL
         return container.appendingPathComponent("cached-profile-\(pubkeyHex).dat")
     }
 

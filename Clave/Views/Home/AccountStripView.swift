@@ -73,9 +73,7 @@ struct AccountStripView: View {
     /// or kind:0 has no pictureURL). Synchronous read — files are small (~50KB
     /// PFPs) and the read happens during view body evaluation.
     private func cachedAvatar(for account: Account) -> UIImage? {
-        guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: SharedConstants.appGroup
-        ) else { return nil }
+        let container = SharedConstants.containerURL
         let url = container.appendingPathComponent("cached-profile-\(account.pubkeyHex).dat")
         guard let data = try? Data(contentsOf: url),
               let img = UIImage(data: data) else { return nil }

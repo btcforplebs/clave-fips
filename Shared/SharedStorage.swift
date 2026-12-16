@@ -5,7 +5,7 @@ private let logger = Logger(subsystem: "dev.nostr.clave", category: "storage")
 
 enum SharedStorage {
 
-    private static var defaults: UserDefaults { SharedConstants.sharedDefaults }
+    private static var defaults: SharedKV { SharedConstants.sharedDefaults }
 
     // MARK: - Activity Log
 

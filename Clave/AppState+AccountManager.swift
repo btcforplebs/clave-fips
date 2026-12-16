@@ -301,8 +301,8 @@ extension AppState {
         try? FileManager.default.removeItem(at: cachedImageURL(for: pubkey))
         // Defensive: also sweep any pre-multi-account `profile_image.jpg`
         // orphan from the build-31 era. Idempotent no-op for fresh installs.
-        let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SharedConstants.appGroup)
-        if let imageURL = container?.appendingPathComponent("profile_image.jpg") {
+        do {
+            let imageURL = SharedConstants.containerURL.appendingPathComponent("profile_image.jpg")
             try? FileManager.default.removeItem(at: imageURL)
         }
 

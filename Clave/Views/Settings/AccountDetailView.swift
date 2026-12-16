@@ -172,9 +172,7 @@ struct AccountDetailView: View {
     }
 
     private func cachedAvatar(for account: Account) -> UIImage? {
-        guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: SharedConstants.appGroup
-        ) else { return nil }
+        let container = SharedConstants.containerURL
         let url = container.appendingPathComponent("cached-profile-\(account.pubkeyHex).dat")
         guard let data = try? Data(contentsOf: url),
               let img = UIImage(data: data) else { return nil }

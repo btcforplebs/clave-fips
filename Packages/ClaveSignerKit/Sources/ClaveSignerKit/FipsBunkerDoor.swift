@@ -123,7 +123,13 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         }
         nw.start(queue: queue)
         receive(c)
+        // A (re)connecting client: replies approved in the app may be
+        // waiting in the outbox if a signal was missed.
+        Self.onConnect?()
     }
+
+    /// Called on each accepted connection (the host flushes `FipsOutbox`).
+    nonisolated(unsafe) static var onConnect: (@Sendable () -> Void)?
 
     private func receive(_ c: Conn) {
         c.nw.receiveMessage { [weak self, weak c] data, _, _, error in
