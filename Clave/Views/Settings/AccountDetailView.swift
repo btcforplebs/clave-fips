@@ -62,10 +62,6 @@ struct AccountDetailView: View {
         .animation(.easeInOut(duration: 0.3), value: appState.currentAccount?.pubkeyHex)
         .navigationTitle("Account")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable {
-            guard let pubkey = account?.pubkeyHex else { return }
-            await appState.refreshProfileAsync(for: pubkey)
-        }
         .onChange(of: account == nil) { _, isNil in
             if isNil { dismiss() }
         }
@@ -83,12 +79,12 @@ struct AccountDetailView: View {
         } message: {
             Text(deleteAlertMessage)
         }
-        .alert("Rotate bunker secret for \(deleteAlertNameSnippet)?",
+        .alert("New sign-in secret for \(deleteAlertNameSnippet)?",
                isPresented: $showRotateBunkerAlert) {
-            Button("Rotate") { performRotateBunker() }
+            Button("Make new") { performRotateBunker() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Generates a new bunker URI for this account. Existing pairings continue working.")
+            Text("Makes a new FIPS sign-in link for this account. Apps already paired keep working.")
         }
         .alert("Clear all connections for \(deleteAlertNameSnippet)?",
                isPresented: $showClearConnectionsAlert) {
@@ -265,24 +261,9 @@ struct AccountDetailView: View {
                 }
                 .listRowBackground(Color.clear)
 
-                // Edit on clave.casa (always visible, outbound)
-                Button {
-                    openClaveCasaEditor()
-                } label: {
-                    HStack {
-                        Label("Edit on clave.casa", systemImage: "person.text.rectangle")
-                            .foregroundStyle(theme.accent)
-                        Spacer()
-                        Image(systemName: "arrow.up.right.square")
-                            .foregroundStyle(theme.accent.opacity(0.7))
-                            .font(.caption)
-                    }
-                }
-                .listRowBackground(Color.clear)
-
                 // Empty-state hint when no profile is cached at all
                 if profileIsEmpty {
-                    Text("No profile published. Pull down to refresh.")
+                    Text("No profile here. Meshign doesn't ask relays for it.")
                         .font(.footnote)
                         .foregroundStyle(.tertiary)
                         .listRowBackground(Color.clear)
@@ -292,16 +273,6 @@ struct AccountDetailView: View {
                     .font(.headline)
                     .foregroundStyle(.primary)
                     .textCase(nil)
-            } footer: {
-                // Sets expectations for the "Edit on clave.casa" row above:
-                // tapping that row opens Safari and (if no existing clave.casa
-                // pairing for this account in localStorage) creates a new pair
-                // via the bunker URI handshake. The caption is intentionally
-                // informational rather than a confirmation alert — keeps the
-                // common case (already paired → instant edit) frictionless.
-                Text("Opens in Safari · pairs with clave.casa if needed")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -342,7 +313,7 @@ struct AccountDetailView: View {
                 Button {
                     showRotateBunkerAlert = true
                 } label: {
-                    Label("Rotate bunker secret", systemImage: "arrow.triangle.2.circlepath")
+                    Label("New sign-in secret", systemImage: "arrow.triangle.2.circlepath")
                 }
                 .listRowBackground(Color.clear)
 
@@ -435,34 +406,6 @@ struct AccountDetailView: View {
         // Dismissal happens via .onChange(of: account == nil) in body — once
         // appState.accounts no longer contains this pubkey, the computed
         // `account` returns nil and the onChange modifier triggers dismiss().
-    }
-
-    /// Opens clave.casa's kind:0 editor with this account's bunker URI
-    /// pre-bound via URL fragment (never reaches a server).
-    /// clave.casa parses the fragment client-side and either re-uses an existing
-    /// pairing for this signer pubkey (skip handshake) or pairs fresh.
-    private func openClaveCasaEditor() {
-        guard let account else { return }
-        guard let bunkerURI = appState.bunkerURI(for: account.pubkeyHex) else {
-            return
-        }
-        // Encode the bunker URI as opaque data so it's safe inside a URL
-        // fragment. Apple's `.urlQueryAllowed` and `.urlFragmentAllowed` both
-        // permit `&`, `=`, `?` per RFC 3986's sub-delims, which would break
-        // `URLSearchParams`-style parsing on clave.casa (the bunker URI itself
-        // contains `?relay=...&secret=...`). This matches JavaScript's
-        // `encodeURIComponent` charset (unreserved per RFC 3986).
-        var unreserved = CharacterSet.alphanumerics
-        unreserved.insert(charactersIn: "-._~")
-        guard let encoded = bunkerURI.addingPercentEncoding(
-            withAllowedCharacters: unreserved
-        ) else {
-            return
-        }
-        let urlString = "\(SharedConstants.claveCasaEditBaseURL)#bunker=\(encoded)"
-        guard let url = URL(string: urlString) else { return }
-        UIApplication.shared.open(url)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
     // MARK: - Helpers

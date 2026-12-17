@@ -9,6 +9,7 @@ final class AppStateMultiAccountHandshakeTests: XCTestCase {
 
     @MainActor
     func testEmptyArrayThrowsAtBoundary() async throws {
+        try XCTSkipIf(FipsOnly.enabled, "FIPS-only: the relay handshake is refused (FipsOnlyRefusalTests)")
         let appState = AppState()
         let dummyURI = try NostrConnectParser.parse(
             "nostrconnect://aabbccddaabbccddaabbccddaabbccddaabbccddaabbccddaabbccddaabbccdd?relay=wss%3A%2F%2Frelay.example.com&secret=s"
@@ -38,6 +39,7 @@ final class AppStateMultiAccountHandshakeTests: XCTestCase {
 
     @MainActor
     func testAllFailure_AccumulatesAllPubkeysIntoFailed() async throws {
+        try XCTSkipIf(FipsOnly.enabled, "FIPS-only: the relay handshake is refused (FipsOnlyRefusalTests)")
         // Two signer pubkeys that don't exist in the keychain → every
         // iteration throws at the nsec-load step → both end up in
         // HandshakeResult.failed with correct signerPubkey attribution.

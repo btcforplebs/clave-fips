@@ -22,6 +22,9 @@ struct MockFipsStatusSource: FipsStatusSource {
         }
     }
 
+    /// The sample node's npub (also stands in for FIPS Node in DEBUG stills).
+    static let nodeNpub = "npub1jtxgl02s405vcgrh2f7nhnc4glsnx2ju7afwhmq43uaxpgc8n4hqp7mfsu"
+
     static let discoveryRelays = [
         "wss://offchain.pub",
         "wss://relay.damus.io",
@@ -97,7 +100,7 @@ struct MockFipsStatusSource: FipsStatusSource {
 
         return FipsMeshStatus(
             reachability: .running,
-            nodeNpub: "npub1jtxgl02s405vcgrh2f7nhnc4glsnx2ju7afwhmq43uaxpgc8n4hqp7mfsu",
+            nodeNpub: Self.nodeNpub,
             meshAddress: "fd62:cb13:cbed:7cd5:417:c36a:9156:d19e",
             uptime: 3 * 3600 + 15 * 60,
             mtu: 1280,

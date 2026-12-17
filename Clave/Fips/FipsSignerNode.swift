@@ -58,6 +58,21 @@ final class FipsSignerNode {
     }
 
     func refresh() async {
+        #if DEBUG
+        // Design stills: the simulator has no FIPS Node, so stand one in.
+        // MESHIGN_MOCK_FIPS=stopped|unreachable shows the node-off states.
+        let env = ProcessInfo.processInfo.environment
+        if env["MESHIGN_STILL"] != nil {
+            switch env["MESHIGN_MOCK_FIPS"] ?? "running" {
+            case "stopped": state = .failed("FIPS Node is off. Turn it on to sign.")
+            case "unreachable": state = .failed("FIPS Node isn't running. Install it and turn it on to sign.")
+            default:
+                nodeNpub = MockFipsStatusSource.nodeNpub
+                state = .running
+            }
+            return
+        }
+        #endif
         let st = await Task.detached { FipsNodeBridge.status() }.value
         switch st {
         case .some(let s) where s.running && !s.npub.isEmpty:

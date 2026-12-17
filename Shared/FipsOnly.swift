@@ -17,4 +17,15 @@ nonisolated enum FipsOnly {
         guard !enabled, let s else { return nil }
         return URL(string: s)
     }
+
+    /// True when a NIP-46 request must be refused because it did not come in
+    /// on the FIPS door (mesh TCP 4846): a relay subscription, a push-proxy
+    /// wake, or a nostrconnect handshake that would answer on the client's
+    /// relays. The signer drops it without answering, since any answer would
+    /// have to go out through a relay. Pure, for tests.
+    static func refusesRequest(responseRelayUrl: String?, responseRelayCount: Int,
+                               fipsOnly: Bool = enabled) -> Bool {
+        guard fipsOnly else { return false }
+        return responseRelayCount > 0 || !FipsResponseRoute.isDoor(responseRelayUrl)
+    }
 }

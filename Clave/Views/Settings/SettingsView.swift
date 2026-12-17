@@ -7,8 +7,6 @@ struct SettingsView: View {
     @State private var showAddSheet = false
     @State private var showCapAlert = false
     @State private var accountToDelete: Account?
-    @State private var proxyURL = ""
-    @State private var registrationStatus = ""
     @State private var devSettings = DeveloperSettings.shared
     @State private var versionTapTimes: [Date] = []
     @State private var showCopyLogsConfirmation = false
@@ -27,14 +25,12 @@ struct SettingsView: View {
                     accountsSection.id(SettingsAnchor.keys)
                     pairedAppsSection.id(SettingsAnchor.paired)
                     permissionsSection
-                    advancedSection
                     aboutSection
                     if devSettings.developerMenuUnlocked {
                         developerSection
                     }
                 }
                 .onAppear {
-                    loadSettings()
                     mesh.startPolling()
                     runStillHook(proxy)
                 }
@@ -528,77 +524,6 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Advanced (push proxy + signer relay, moved off the main screen)
-
-    private var advancedSection: some View {
-        Section {
-            NavigationLink {
-                Form {
-                    pushProxySection
-                    relaySection
-                }
-                .navigationTitle("Advanced")
-                .navigationBarTitleDisplayMode(.inline)
-            } label: {
-                Label("Advanced", systemImage: "slider.horizontal.3")
-            }
-        }
-    }
-
-    // MARK: - Push Proxy
-
-    private var pushProxySection: some View {
-        Section("Push Proxy") {
-            TextField("Proxy URL", text: $proxyURL)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .font(.system(.body, design: .monospaced))
-                .onSubmit {
-                    SharedConstants.sharedDefaults.set(proxyURL, forKey: SharedConstants.proxyURLKey)
-                }
-
-            HStack {
-                Text("Status")
-                Spacer()
-                let hasToken = !(SharedConstants.sharedDefaults.string(forKey: SharedConstants.deviceTokenKey) ?? "").isEmpty
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(hasToken ? .green : .red)
-                        .frame(width: 8, height: 8)
-                    Text(hasToken ? "Registered" : "No token")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Button("Register") {
-                SharedConstants.sharedDefaults.set(proxyURL, forKey: SharedConstants.proxyURLKey)
-                registrationStatus = "Registering..."
-                appState.registerWithProxy { success, message in
-                    registrationStatus = success ? "Registered ✓" : message
-                }
-            }
-
-            if !registrationStatus.isEmpty {
-                Text(registrationStatus)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    // MARK: - Relay
-
-    private var relaySection: some View {
-        Section("Signer relay") {
-            HStack {
-                Text(SharedConstants.relayURL)
-                    .font(.system(.body, design: .monospaced))
-                Spacer()
-            }
-        }
-    }
-
     // MARK: - About
 
     private var aboutSection: some View {
@@ -650,12 +575,6 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
 
             NavigationLink {
-                L1DiagnosticsView()
-            } label: {
-                Label("L1 Diagnostics", systemImage: "waveform.circle")
-            }
-
-            NavigationLink {
                 MultiAccountDiagnosticsView()
             } label: {
                 Label("Multi-Account", systemImage: "person.2.circle")
@@ -688,10 +607,5 @@ struct SettingsView: View {
         } message: {
             Text("The card fires on next MainTabView appear. Switch to Home tab or relaunch to trigger it.")
         }
-    }
-
-    private func loadSettings() {
-        proxyURL = SharedConstants.sharedDefaults.string(forKey: SharedConstants.proxyURLKey)
-            ?? SharedConstants.defaultProxyURL
     }
 }

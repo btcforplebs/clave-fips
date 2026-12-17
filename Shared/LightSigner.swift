@@ -65,6 +65,16 @@ enum LightSigner {
         // bucket — non-fatal but bounded.
         let signerPubkey = (try? LightEvent.pubkeyHex(from: privateKey)) ?? ""
 
+        // FIPS-only: answer only what came in on the FIPS door. A request from
+        // a relay, a push wake or a nostrconnect handshake is dropped without
+        // a reply (a reply would have to go out through a relay).
+        if FipsOnly.refusesRequest(responseRelayUrl: responseRelayUrl,
+                                   responseRelayCount: responseRelays?.count ?? 0) {
+            logger.notice("[LightSigner] FIPS-only: refused a request that did not come in on the FIPS door sender=\(senderPubkey.prefix(8), privacy: .public)")
+            return RequestResult(method: "unknown", eventKind: nil, clientPubkey: senderPubkey,
+                                 status: "blocked", errorMessage: nil)
+        }
+
         // Signature verification (path-wide) — PHASE 2: ENFORCED. Recompute the
         // event id + BIP-340 Schnorr verify; failure means a forged / tampered /
         // replayed-with-freshened-envelope event. Drop it SILENTLY (status

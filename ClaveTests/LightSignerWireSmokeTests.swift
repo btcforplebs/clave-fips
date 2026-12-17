@@ -34,6 +34,8 @@ final class LightSignerWireSmokeTests: XCTestCase {
     /// is refused near-instantly when `nak serve` isn't up, so normal suite
     /// runs skip this test fast instead of attempting real publishes.
     private func skipUnlessRelayUp() async throws {
+        // Meshign never answers through a relay (FipsOnlyRefusalTests).
+        try XCTSkipIf(FipsOnly.enabled, "FIPS-only: no relay wire to smoke")
         let probe = LightRelay(url: relayURL)
         do {
             try await probe.connect(timeout: 2.0)

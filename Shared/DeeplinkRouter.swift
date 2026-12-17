@@ -30,7 +30,10 @@ enum DeeplinkRouter {
         }
     }
 
-    static func route(url: URL, accountCount: Int) -> Outcome {
+    static func route(url: URL, accountCount: Int, fipsOnly: Bool = FipsOnly.enabled) -> Outcome {
+        // FIPS-only: nostrconnect:// and its clave.casa / clave:// wrappers
+        // all pair over relays, so every one is refused.
+        if fipsOnly { return .ignore }
         switch url.scheme {
         case "nostrconnect":
             return routeNostrconnect(parsed: try? NostrConnectParser.parse(url.absoluteString),

@@ -270,7 +270,7 @@ extension AppState {
                 performRemovePending(request)
                 return .signed
             }
-            let reason = result.errorMessage ?? "Relay did not accept the signed response. Try Approve again."
+            let reason = result.errorMessage ?? "Couldn't send the answer over FIPS. Try Approve again."
             return .failedKeepingPending(reason: reason)
         } catch {
             performRemovePending(request)

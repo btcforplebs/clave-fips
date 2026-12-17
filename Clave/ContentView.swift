@@ -16,8 +16,8 @@ struct ContentView: View {
             appState.loadState()
             #if DEBUG
             FipsTestHooks.run(appState)
-            if ProcessInfo.processInfo.environment["MESHIGN_STILL"] != nil {
-                appState.selectedTab = .settings
+            if let still = ProcessInfo.processInfo.environment["MESHIGN_STILL"] {
+                appState.selectedTab = still.hasPrefix("connect") ? .connect : .settings
             }
             #endif
         }

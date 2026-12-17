@@ -291,9 +291,9 @@ struct OnboardingView: View {
                 Text("How it works")
                     .font(.headline)
 
-                howItWorksRow(number: "1", text: "Copy your bunker URI from the Home screen")
-                howItWorksRow(number: "2", text: "Paste it into any Nostr client")
-                howItWorksRow(number: "3", text: "Meshign signs in the background through FIPS Node, even while your phone is locked")
+                howItWorksRow(number: "1", text: "Open Connect and copy your FIPS sign-in link")
+                howItWorksRow(number: "2", text: "Paste it into a Nostr app that runs FIPS")
+                howItWorksRow(number: "3", text: "Meshign signs over the FIPS mesh through FIPS Node, never a relay, even while your phone is locked")
             }
             .padding(.horizontal, 32)
 
