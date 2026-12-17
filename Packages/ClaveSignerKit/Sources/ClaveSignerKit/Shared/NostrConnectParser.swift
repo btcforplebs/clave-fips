@@ -1,0 +1,1 @@
+../../../../../Shared/NostrConnectParser.swift

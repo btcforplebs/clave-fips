@@ -1,16 +1,14 @@
 import SwiftUI
 
-/// Renders a bunker URI (QR + text card + action buttons) for a specific
-/// signer account. Mirrors the visual layout of `ConnectBunkerTabView` exactly,
-/// but binds to an explicit `signerPubkey` rather than the implicit
-/// `currentAccount`. This makes it safe to show a different account's bunker
-/// URI without switching the active account.
+/// The FIPS sign-in link (QR + text card + action buttons) for one signer
+/// account: `bunker://<signer>?fips=<node npub>&fips_port=4846&secret=<s>`.
+/// It names this phone's FIPS node, never a relay. Binds to an explicit
+/// `signerPubkey`, so a different account's link can be shown without
+/// switching the active account.
 ///
-/// Used by `ConnectTabView` as a navigation destination after the account picker
-/// resolves the signer (or auto-skips for single-account users). The signer can
-/// also be swapped in place: the "Sharing as @…" header re-presents the same
-/// single-mode picker, so multi-account users don't have to pop back and
-/// re-run the bunker flow to share a different account's URI.
+/// The root of the Connect tab. The "Sharing as @…" header re-presents the
+/// single-mode picker, so multi-account users can switch in place. Until
+/// FIPS Node runs there is no node npub and so no link; the view says why.
 struct BunkerURIRender: View {
 
     @Environment(AppState.self) private var appState
@@ -24,6 +22,8 @@ struct BunkerURIRender: View {
     @State private var copiedBunker = false
     @State private var showCapAlert = false
     @State private var showAccountPicker = false
+    @State private var showHelp = false
+    @State private var node = FipsSignerNode.shared
 
     init(signerPubkey: String) {
         _signerPubkey = State(initialValue: signerPubkey)
@@ -49,57 +49,69 @@ struct BunkerURIRender: View {
 
     var body: some View {
         let _ = appState.bunkerSecretsTick
-        if bunkerURI.isEmpty {
-            VStack(spacing: 12) {
-                Image(systemName: "key.slash")
-                    .font(.system(size: 36))
-                    .foregroundStyle(.tertiary)
-                Text("No signer key imported yet")
-                    .font(.headline)
-                Text("Add an account in Settings to generate a bunker URI.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            .padding()
-        } else {
-            ScrollView {
-                VStack(spacing: 16) {
-                    accountHeader
-                    qrCard
-                    uriCard
-                    actionRow
-                }
-                .padding(.top, 12)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 24)
-            }
-            .sheet(isPresented: $showQR) {
-                QRCodeView(content: bunkerURI)
-            }
-            .sheet(isPresented: $showAccountPicker) {
-                ConnectAccountPicker(mode: .single, parsedURI: nil) { pubkeys in
-                    showAccountPicker = false
-                    if let picked = pubkeys.first, picked != signerPubkey {
-                        signerPubkey = picked
-                        // Drop the transient "Copied" confirmation — it
-                        // referred to the previous account's URI.
-                        copiedBunker = false
+        Group {
+            if bunkerURI.isEmpty {
+                ScrollView {
+                    VStack(spacing: 16) {
+                        accountHeader
+                        nodeOffCard
+                        helpLink
                     }
+                    .padding(.top, 12)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 24)
+                }
+            } else {
+                ScrollView {
+                    VStack(spacing: 16) {
+                        accountHeader
+                        qrCard
+                        uriCard
+                        actionRow
+                        fipsNote
+                        helpLink
+                    }
+                    .padding(.top, 12)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 24)
                 }
             }
-            .alert("Connection limit reached", isPresented: $showCapAlert) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text("You've reached the \(Account.maxClientsPerAccount)-client cap on this account. Unpair a client in Settings → Clients to pair a new one.")
+        }
+        .task {
+            // Keep the node status (and so the link) fresh while shown.
+            await node.start()
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["MESHIGN_STILL"] == "connect-help" { showHelp = true }
+            #endif
+        }
+        .sheet(isPresented: $showHelp) {
+            ConnectHelpSheet()
+        }
+        .sheet(isPresented: $showQR) {
+            QRCodeView(content: bunkerURI)
+        }
+        .sheet(isPresented: $showAccountPicker) {
+            ConnectAccountPicker(mode: .single, parsedURI: nil) { pubkeys in
+                showAccountPicker = false
+                if let picked = pubkeys.first, picked != signerPubkey {
+                    signerPubkey = picked
+                    // Drop the transient "Copied" confirmation — it
+                    // referred to the previous account's link.
+                    copiedBunker = false
+                }
             }
+        }
+        .alert("Connection limit reached", isPresented: $showCapAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("You've reached the \(Account.maxClientsPerAccount)-client cap on this account. Unpair a client in Settings → Clients to pair a new one.")
         }
     }
 
     // MARK: - Subviews
 
-    /// Visual reminder of which account this bunker URI signs for. Helps
-    /// when the user navigates here from the picker — the URI itself is
+    /// Visual reminder of which account this sign-in link signs for. Helps
+    /// when the user navigates here from the picker — the link itself is
     /// opaque hex, so a labelled avatar makes the binding obvious.
     ///
     /// When more than one account exists the card doubles as the account
@@ -134,8 +146,9 @@ struct BunkerURIRender: View {
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
             }
             .buttonStyle(.plain)
-            .disabled(!canSwitch)
-            .accessibilityHint(canSwitch ? "Switches the account this bunker code is for" : "")
+            // Not .disabled: that greys out a single account's header.
+            .allowsHitTesting(canSwitch)
+            .accessibilityHint(canSwitch ? "Switches the account this sign-in link is for" : "")
         }
     }
 
@@ -176,7 +189,7 @@ struct BunkerURIRender: View {
                     .frame(maxWidth: 240)
             }
             .buttonStyle(.plain)
-            Text("Tap QR or **Copy** to share this bunker URI")
+            Text("Scan the code, or **Copy** the link into the other app")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -188,7 +201,7 @@ struct BunkerURIRender: View {
             copyBunkerURI()
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Bunker URI")
+                Text("FIPS sign-in link")
                     .font(.caption)
                     .fontWeight(.semibold)
                     .foregroundStyle(.secondary)
@@ -196,8 +209,8 @@ struct BunkerURIRender: View {
                 Text(bunkerURI)
                     .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.primary)
-                    .lineLimit(3)
-                    .truncationMode(.middle)
+                    // Whole link, so fips= and the absence of a relay show.
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(12)
@@ -214,7 +227,7 @@ struct BunkerURIRender: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: copiedBunker ? "checkmark" : "doc.on.doc")
-                    Text(copiedBunker ? "Copied" : "Copy URI")
+                    Text(copiedBunker ? "Copied" : "Copy link")
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
@@ -239,6 +252,65 @@ struct BunkerURIRender: View {
             }
             .buttonStyle(.bordered)
         }
+    }
+
+    /// Shown instead of the link until FIPS Node runs: the link needs the
+    /// node's npub, and the signer answers inside FIPS Node's tunnel.
+    private var nodeOffCard: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "point.3.filled.connected.trianglepath.dotted")
+                .font(.system(size: 32, weight: .semibold))
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            Text("Turn on FIPS Node")
+                .font(.headline)
+            Text(nodeOffReason)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Text("Your sign-in link shows here once it's on.")
+                .font(.footnote)
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var nodeOffReason: String {
+        if case .failed(let why) = node.state { return why }
+        return "Meshign signs inside the FIPS Node app. Checking for it…"
+    }
+
+    /// What the link is and what the other app needs. Plain facts, no relay.
+    private var fipsNote: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "lock.shield")
+                .foregroundStyle(.teal)
+                .accessibilityHidden(true)
+            Text("The link names this phone's FIPS node, not a relay. The other app needs FIPS on its device. The secret works once, then changes.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var helpLink: some View {
+        Button {
+            showHelp = true
+        } label: {
+            Label("How FIPS sign-in works", systemImage: "info.circle")
+                .font(.footnote.weight(.medium))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.tint)
+        .padding(.top, 2)
     }
 
     // MARK: - Actions

@@ -85,8 +85,7 @@ struct OnboardingView: View {
     /// caption — the icon is self-asserted and carries no authority.
     @ViewBuilder
     private func callerAvatar(_ caller: NostrConnectParser.ParsedURI) -> some View {
-        if let imageURLString = caller.imageURL,
-           let url = URL(string: imageURLString) {
+        if let url = FipsOnly.remoteImageURL(caller.imageURL) {
             AsyncImage(url: url) { phase in
                 switch phase {
                 case .success(let image):
@@ -156,7 +155,7 @@ struct OnboardingView: View {
                     .accessibilityHidden(true)
                     .padding(.bottom, 8)
 
-                Text("Clave")
+                Text("Meshign")
                     .font(.largeTitle.bold())
 
                 Text("Your Nostr keys, protected.")
@@ -292,9 +291,9 @@ struct OnboardingView: View {
                 Text("How it works")
                     .font(.headline)
 
-                howItWorksRow(number: "1", text: "Copy your bunker URI from the Home screen")
-                howItWorksRow(number: "2", text: "Paste it into any Nostr client")
-                howItWorksRow(number: "3", text: "Clave signs events in the background via push notifications")
+                howItWorksRow(number: "1", text: "Open Connect and copy your FIPS sign-in link")
+                howItWorksRow(number: "2", text: "Paste it into a Nostr app that runs FIPS")
+                howItWorksRow(number: "3", text: "Meshign signs over the FIPS mesh through FIPS Node, never a relay, even while your phone is locked")
             }
             .padding(.horizontal, 32)
 

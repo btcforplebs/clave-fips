@@ -124,7 +124,7 @@ struct ActivityView: View {
             Text("No activity yet")
                 .font(.headline)
                 .foregroundStyle(.secondary)
-            Text("Connect a client using your bunker URI to get started.")
+            Text("Pair an app with your FIPS sign-in link to get started.")
                 .font(.subheadline)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)

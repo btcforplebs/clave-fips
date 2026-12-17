@@ -45,6 +45,10 @@ extension AppState {
         guard !pubkey.isEmpty else { return nil }
         let secret = SharedStorage.getBunkerSecret(for: pubkey)
         guard !secret.isEmpty else { return nil }
+        if FipsOnly.enabled {
+            // No relay in the link: the signer's FIPS node and its addresses.
+            return FipsSignerNode.shared.bunkerURI(signerPubkey: pubkey, secret: secret)
+        }
         var allowed = CharacterSet.urlQueryAllowed
         allowed.remove(charactersIn: ":/")
         let relay = SharedConstants.relayURL
@@ -297,8 +301,8 @@ extension AppState {
         try? FileManager.default.removeItem(at: cachedImageURL(for: pubkey))
         // Defensive: also sweep any pre-multi-account `profile_image.jpg`
         // orphan from the build-31 era. Idempotent no-op for fresh installs.
-        let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SharedConstants.appGroup)
-        if let imageURL = container?.appendingPathComponent("profile_image.jpg") {
+        do {
+            let imageURL = SharedConstants.containerURL.appendingPathComponent("profile_image.jpg")
             try? FileManager.default.removeItem(at: imageURL)
         }
 

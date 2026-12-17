@@ -19,13 +19,13 @@ struct QRCodeView: View {
                     .background(Color.white)
                     .clipShape(RoundedRectangle(cornerRadius: 16))
 
-                Text("Scan with a NIP-46 compatible client")
+                Text("Scan from a Nostr app that runs FIPS")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
 
                 Spacer()
             }
-            .navigationTitle("Bunker QR Code")
+            .navigationTitle("FIPS Sign-in Code")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

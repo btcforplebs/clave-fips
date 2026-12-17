@@ -5,7 +5,7 @@ import Observation
 final class DeveloperSettings: @unchecked Sendable {
     static let shared = DeveloperSettings()
 
-    private let defaults: UserDefaults
+    private let defaults: SharedKV
 
     private enum Key {
         static let developerMenuUnlocked = "dev.nostr.clave.developerMenuUnlocked"
@@ -15,7 +15,7 @@ final class DeveloperSettings: @unchecked Sendable {
         didSet { defaults.set(developerMenuUnlocked, forKey: Key.developerMenuUnlocked) }
     }
 
-    init(defaults: UserDefaults = SharedConstants.sharedDefaults) {
+    init(defaults: SharedKV = SharedConstants.sharedDefaults) {
         self.defaults = defaults
         self.developerMenuUnlocked = defaults.bool(forKey: Key.developerMenuUnlocked)
     }

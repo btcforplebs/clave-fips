@@ -12,6 +12,14 @@ struct ContentView: View {
             }
         }
         .environment(appState)
-        .onAppear { appState.loadState() }
+        .onAppear {
+            appState.loadState()
+            #if DEBUG
+            FipsTestHooks.run(appState)
+            if let still = ProcessInfo.processInfo.environment["MESHIGN_STILL"] {
+                appState.selectedTab = still.hasPrefix("connect") ? .connect : .settings
+            }
+            #endif
+        }
     }
 }

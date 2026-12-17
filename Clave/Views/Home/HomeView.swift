@@ -106,7 +106,7 @@ struct HomeView: View {
             .listSectionSpacing(0)
             .scrollContentBackground(.hidden)
             .background(homeBackgroundGradient.ignoresSafeArea())
-            .navigationTitle("Clave")
+            .navigationTitle("Meshign")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -390,7 +390,7 @@ struct HomeView: View {
     private func clientRow(_ client: ClientPermissions) -> some View {
         HStack(spacing: 12) {
             // Client image or fallback avatar
-            if let imageURL = client.imageURL, let url = URL(string: imageURL) {
+            if let url = FipsOnly.remoteImageURL(client.imageURL) {
                 AsyncImage(url: url) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {

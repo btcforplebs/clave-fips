@@ -7,7 +7,7 @@ final class DeeplinkRouterTests: XCTestCase {
     func testNostrconnect_singleAccount_routesToApprove() throws {
         let validURI = "nostrconnect://abc123def456abc123def456abc123def456abc123def456abc123def456abcd?relay=wss%3A%2F%2Frelay.example.com&secret=topsecret&perms=sign_event%3A1"
         let url = URL(string: validURI)!
-        let result = DeeplinkRouter.route(url: url, accountCount: 1)
+        let result = DeeplinkRouter.route(url: url, accountCount: 1, fipsOnly: false)
         guard case .approve(let parsed) = result else {
             return XCTFail("Expected .approve, got \(result)")
         }
@@ -18,7 +18,7 @@ final class DeeplinkRouterTests: XCTestCase {
     func testNostrconnect_multiAccount_routesToPickAccount() throws {
         let validURI = "nostrconnect://abc123def456abc123def456abc123def456abc123def456abc123def456abcd?relay=wss%3A%2F%2Frelay.example.com&secret=topsecret"
         let url = URL(string: validURI)!
-        let result = DeeplinkRouter.route(url: url, accountCount: 3)
+        let result = DeeplinkRouter.route(url: url, accountCount: 3, fipsOnly: false)
         guard case .pickAccount = result else {
             return XCTFail("Expected .pickAccount, got \(result)")
         }
@@ -30,7 +30,7 @@ final class DeeplinkRouterTests: XCTestCase {
     func testNostrconnect_zeroAccounts_routesToStashForOnboarding() throws {
         let validURI = "nostrconnect://abc123def456abc123def456abc123def456abc123def456abc123def456abcd?relay=wss%3A%2F%2Frelay.example.com&secret=topsecret"
         let url = URL(string: validURI)!
-        let result = DeeplinkRouter.route(url: url, accountCount: 0)
+        let result = DeeplinkRouter.route(url: url, accountCount: 0, fipsOnly: false)
         guard case .stashForOnboarding(let parsed) = result else {
             return XCTFail("Expected .stashForOnboarding, got \(result)")
         }
@@ -40,7 +40,7 @@ final class DeeplinkRouterTests: XCTestCase {
     // Malformed nostrconnect:// URL → routes to .ignore
     func testNostrconnect_invalidURI_routesToIgnore() throws {
         let url = URL(string: "nostrconnect://garbage-no-relay")!
-        let result = DeeplinkRouter.route(url: url, accountCount: 1)
+        let result = DeeplinkRouter.route(url: url, accountCount: 1, fipsOnly: false)
         guard case .ignore = result else {
             return XCTFail("Expected .ignore for malformed URI, got \(result)")
         }
@@ -49,7 +49,7 @@ final class DeeplinkRouterTests: XCTestCase {
     // clave:// URL → routes to .ignore (reserved namespace, no handlers yet)
     func testClaveScheme_anything_routesToIgnore() throws {
         let url = URL(string: "clave://anything?foo=bar")!
-        let result = DeeplinkRouter.route(url: url, accountCount: 2)
+        let result = DeeplinkRouter.route(url: url, accountCount: 2, fipsOnly: false)
         guard case .ignore = result else {
             return XCTFail("Expected .ignore for clave://, got \(result)")
         }
@@ -61,7 +61,7 @@ final class DeeplinkRouterTests: XCTestCase {
     /// inadvertently trigger Clave routing.)
     func testHTTPS_nonClaveCasaHost_routesToIgnore() throws {
         let url = URL(string: "https://example.com/foo")!
-        let result = DeeplinkRouter.route(url: url, accountCount: 1)
+        let result = DeeplinkRouter.route(url: url, accountCount: 1, fipsOnly: false)
         guard case .ignore = result else {
             return XCTFail("Expected .ignore for non-clave.casa host, got \(result)")
         }
@@ -79,7 +79,7 @@ final class DeeplinkRouterTests: XCTestCase {
         allowed.remove(charactersIn: "?&=#")
         let encoded = nostrconnect.addingPercentEncoding(withAllowedCharacters: allowed)!
         let url = URL(string: "https://clave.casa/connect/?uri=\(encoded)")!
-        let result = DeeplinkRouter.route(url: url, accountCount: 1)
+        let result = DeeplinkRouter.route(url: url, accountCount: 1, fipsOnly: false)
         guard case .approve(let parsed) = result else {
             return XCTFail("Expected .approve, got \(result)")
         }
@@ -95,7 +95,7 @@ final class DeeplinkRouterTests: XCTestCase {
         allowed.remove(charactersIn: "?&=#")
         let encoded = nostrconnect.addingPercentEncoding(withAllowedCharacters: allowed)!
         let url = URL(string: "https://clave.casa/connect/?uri=\(encoded)")!
-        let result = DeeplinkRouter.route(url: url, accountCount: 3)
+        let result = DeeplinkRouter.route(url: url, accountCount: 3, fipsOnly: false)
         guard case .pickAccount = result else {
             return XCTFail("Expected .pickAccount, got \(result)")
         }
@@ -104,7 +104,7 @@ final class DeeplinkRouterTests: XCTestCase {
     /// Universal Link without `uri` query param → routes to .ignore.
     func testUniversalLink_missingURIParam_routesToIgnore() throws {
         let url = URL(string: "https://clave.casa/connect/")!
-        let result = DeeplinkRouter.route(url: url, accountCount: 1)
+        let result = DeeplinkRouter.route(url: url, accountCount: 1, fipsOnly: false)
         guard case .ignore = result else {
             return XCTFail("Expected .ignore, got \(result)")
         }
@@ -115,7 +115,7 @@ final class DeeplinkRouterTests: XCTestCase {
     /// The router's `!uriParam.isEmpty` guard catches this.
     func testUniversalLink_emptyURIValue_routesToIgnore() throws {
         let url = URL(string: "https://clave.casa/connect/?uri=")!
-        let result = DeeplinkRouter.route(url: url, accountCount: 1)
+        let result = DeeplinkRouter.route(url: url, accountCount: 1, fipsOnly: false)
         guard case .ignore = result else {
             return XCTFail("Expected .ignore, got \(result)")
         }
@@ -124,7 +124,7 @@ final class DeeplinkRouterTests: XCTestCase {
     /// Universal Link with malformed `uri` value → routes to .ignore.
     func testUniversalLink_malformedURI_routesToIgnore() throws {
         let url = URL(string: "https://clave.casa/connect/?uri=garbage-not-a-nostrconnect-uri")!
-        let result = DeeplinkRouter.route(url: url, accountCount: 1)
+        let result = DeeplinkRouter.route(url: url, accountCount: 1, fipsOnly: false)
         guard case .ignore = result else {
             return XCTFail("Expected .ignore, got \(result)")
         }
@@ -136,8 +136,8 @@ final class DeeplinkRouterTests: XCTestCase {
     func testUniversalLink_wrongPath_routesToIgnore() throws {
         let editURL = URL(string: "https://clave.casa/edit#bunker=anything")!
         let landingURL = URL(string: "https://clave.casa/")!
-        XCTAssertEqual(DeeplinkRouter.route(url: editURL, accountCount: 1), .ignore)
-        XCTAssertEqual(DeeplinkRouter.route(url: landingURL, accountCount: 1), .ignore)
+        XCTAssertEqual(DeeplinkRouter.route(url: editURL, accountCount: 1, fipsOnly: false), .ignore)
+        XCTAssertEqual(DeeplinkRouter.route(url: landingURL, accountCount: 1, fipsOnly: false), .ignore)
     }
 
     /// Universal Link with zero accounts + valid URI → .stashForOnboarding.
@@ -145,7 +145,7 @@ final class DeeplinkRouterTests: XCTestCase {
     /// instead of being dropped.
     func testUniversalLink_zeroAccounts_routesToStashForOnboarding() throws {
         let url = URL(string: "https://clave.casa/connect/?uri=\(Self.encodedNostrconnect)")!
-        let result = DeeplinkRouter.route(url: url, accountCount: 0)
+        let result = DeeplinkRouter.route(url: url, accountCount: 0, fipsOnly: false)
         guard case .stashForOnboarding(let parsed) = result else {
             return XCTFail("Expected .stashForOnboarding, got \(result)")
         }
@@ -158,7 +158,7 @@ final class DeeplinkRouterTests: XCTestCase {
     /// routing to the nostrconnect:// and Universal Link forms.
     func testClaveConnect_singleAccount_routesToApprove() throws {
         let url = URL(string: "clave://connect?uri=\(Self.encodedNostrconnect)")!
-        let result = DeeplinkRouter.route(url: url, accountCount: 1)
+        let result = DeeplinkRouter.route(url: url, accountCount: 1, fipsOnly: false)
         guard case .approve(let parsed) = result else {
             return XCTFail("Expected .approve, got \(result)")
         }
@@ -168,7 +168,7 @@ final class DeeplinkRouterTests: XCTestCase {
     /// clave://connect?uri= with multiple accounts → .pickAccount.
     func testClaveConnect_multiAccount_routesToPickAccount() throws {
         let url = URL(string: "clave://connect?uri=\(Self.encodedNostrconnect)")!
-        let result = DeeplinkRouter.route(url: url, accountCount: 3)
+        let result = DeeplinkRouter.route(url: url, accountCount: 3, fipsOnly: false)
         guard case .pickAccount = result else {
             return XCTFail("Expected .pickAccount, got \(result)")
         }
@@ -177,7 +177,7 @@ final class DeeplinkRouterTests: XCTestCase {
     /// clave://connect?uri= with zero accounts → .stashForOnboarding.
     func testClaveConnect_zeroAccounts_routesToStashForOnboarding() throws {
         let url = URL(string: "clave://connect?uri=\(Self.encodedNostrconnect)")!
-        let result = DeeplinkRouter.route(url: url, accountCount: 0)
+        let result = DeeplinkRouter.route(url: url, accountCount: 0, fipsOnly: false)
         guard case .stashForOnboarding(let parsed) = result else {
             return XCTFail("Expected .stashForOnboarding, got \(result)")
         }
@@ -188,7 +188,7 @@ final class DeeplinkRouterTests: XCTestCase {
     /// param. The reserved scheme handles ONLY connect?uri= for now.
     func testClaveScheme_nonConnectHost_routesToIgnore() throws {
         let url = URL(string: "clave://settings?uri=\(Self.encodedNostrconnect)")!
-        let result = DeeplinkRouter.route(url: url, accountCount: 1)
+        let result = DeeplinkRouter.route(url: url, accountCount: 1, fipsOnly: false)
         guard case .ignore = result else {
             return XCTFail("Expected .ignore for non-connect clave host, got \(result)")
         }
@@ -197,7 +197,7 @@ final class DeeplinkRouterTests: XCTestCase {
     /// clave://connect with no uri param → .ignore.
     func testClaveConnect_missingURIParam_routesToIgnore() throws {
         let url = URL(string: "clave://connect")!
-        let result = DeeplinkRouter.route(url: url, accountCount: 1)
+        let result = DeeplinkRouter.route(url: url, accountCount: 1, fipsOnly: false)
         guard case .ignore = result else {
             return XCTFail("Expected .ignore, got \(result)")
         }
@@ -206,7 +206,7 @@ final class DeeplinkRouterTests: XCTestCase {
     /// clave://connect?uri= with present-but-empty value → .ignore.
     func testClaveConnect_emptyURIValue_routesToIgnore() throws {
         let url = URL(string: "clave://connect?uri=")!
-        let result = DeeplinkRouter.route(url: url, accountCount: 1)
+        let result = DeeplinkRouter.route(url: url, accountCount: 1, fipsOnly: false)
         guard case .ignore = result else {
             return XCTFail("Expected .ignore, got \(result)")
         }
@@ -217,7 +217,7 @@ final class DeeplinkRouterTests: XCTestCase {
     func testClaveConnect_malformedURI_routesToIgnore() throws {
         let url = URL(string: "clave://connect?uri=garbage-not-a-nostrconnect-uri")!
         for count in [0, 1, 3] {
-            let result = DeeplinkRouter.route(url: url, accountCount: count)
+            let result = DeeplinkRouter.route(url: url, accountCount: count, fipsOnly: false)
             guard case .ignore = result else {
                 return XCTFail("Expected .ignore at accountCount=\(count), got \(result)")
             }
@@ -238,7 +238,7 @@ final class DeeplinkRouterTests: XCTestCase {
         let encoded = nostrconnect.addingPercentEncoding(withAllowedCharacters: allowed)!
         let url = URL(string: "clave://connect?uri=\(encoded)")!
         for count in [0, 1, 3] {
-            XCTAssertEqual(DeeplinkRouter.route(url: url, accountCount: count), .ignore,
+            XCTAssertEqual(DeeplinkRouter.route(url: url, accountCount: count, fipsOnly: false), .ignore,
                            "accountCount=\(count)")
         }
     }

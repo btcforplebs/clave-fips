@@ -127,6 +127,10 @@ struct MainTabView: View {
             Text(alertMessage(for: request))
         }
         .onAppear {
+            #if DEBUG
+            // Design stills: keep the explainer sheet off the screen.
+            if ProcessInfo.processInfo.environment["MESHIGN_STILL"] != nil { return }
+            #endif
             if SharedStorage.needsV3ExplainerCard() {
                 showV3ExplainerCard = true
             }

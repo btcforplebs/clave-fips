@@ -1,0 +1,339 @@
+import Foundation
+import Network
+import os.log
+
+private let logger = Logger(subsystem: "dev.nostr.clave", category: "fips-door")
+
+/// Clave's NIP-46 door on the FIPS mesh.
+///
+/// It is not a relay. It listens on loopback only, and the FIPS node exports
+/// it as this signer's mesh port, so a NIP-46 client reaches it through its
+/// own FIPS node with no relay in between. It speaks the few NIP-01 messages a
+/// NIP-46 client sends (REQ, EVENT, CLOSE), so clients keep their library:
+/// - EVENT: only kind:24133 addressed (`p`) to an account on this phone is
+///   taken, and goes straight to `LightSigner`. Anything else is refused.
+/// - REQ: only gets answers for clients this connection has proved it is:
+///   an answer goes only to connections that sent a fresh, verified 24133
+///   signed by the client it answers (Tron, #3816 review item 3).
+/// Nothing is stored or forwarded. Answers no such connection took yet are
+/// held for `bufferTTL` and replayed only to a connection that proves that
+/// client, so a client that reconnects mid-request still gets them.
+/// Each connection has at most `maxInFlight` requests being signed at once.
+nonisolated final class FipsBunkerDoor: @unchecked Sendable {
+    static let shared = FipsBunkerDoor()
+
+    static let maxConnections = 32
+    static let maxSubsPerConnection = 20
+    static let maxMessageBytes = 512 * 1024
+    static let bufferTTL: TimeInterval = 120
+    static let maxBuffered = 64
+    static let maxInFlight = 8
+    /// A request older or newer than this is refused (no replays of old ones).
+    static let maxSkew: Double = 120
+    /// A connection that has not sent a request from a paired client by
+    /// then is closed: idle sockets from any mesh peer must not fill the door
+    /// (12 mini safety run: 16 idle flows locked the paired client out).
+    /// `connect` with the secret pairs; the client's next request marks it.
+    static let proveWithin: TimeInterval = 10
+
+    private let queue = DispatchQueue(label: "dev.nostr.clave.fips-door")
+    private var listener: NWListener?
+    private var conns: [ObjectIdentifier: Conn] = [:]
+    private var held: [(at: Date, event: [String: Any])] = []
+    private var boundPort: UInt16 = 0
+    /// Request ids taken recently: a replayed request proves nothing.
+    private var seenIds: [String] = []
+    private var seenSet: Set<String> = []
+
+    /// Requests taken, for the Settings row.
+    private(set) var requestsTaken = 0
+
+    private final class Conn {
+        let nw: NWConnection
+        let opened = Date()
+        var subs: [String: [[String: Any]]] = [:]
+        /// Client pubkeys this connection sent a verified, fresh request from.
+        var clients: Set<String> = []
+        /// Set once a request from a client paired with that account came in:
+        /// such a connection is never closed for room or by the deadline.
+        /// A stranger's key proves nothing (anyone can sign a request).
+        var paired = false
+        var inFlight = 0
+        init(_ nw: NWConnection) { self.nw = nw }
+    }
+
+    var port: UInt16 { queue.sync { boundPort } }
+
+    /// Binds 127.0.0.1 on a free port. Returns the port; an already-running
+    /// door returns its port.
+    func start() async throws -> UInt16 {
+        if let p = queue.sync(execute: { listener != nil ? boundPort : nil }), p != 0 { return p }
+        let ws = NWProtocolWebSocket.Options()
+        ws.autoReplyPing = true
+        ws.maximumMessageSize = Self.maxMessageBytes
+        let params = NWParameters.tcp
+        params.defaultProtocolStack.applicationProtocols.insert(ws, at: 0)
+        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        params.allowLocalEndpointReuse = true
+        let l = try NWListener(using: params)
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<UInt16, Error>) in
+            var resumed = false
+            l.stateUpdateHandler = { [weak self] state in
+                guard let self else { return }
+                switch state {
+                case .ready:
+                    let p = l.port?.rawValue ?? 0
+                    self.boundPort = p
+                    logger.notice("[door] listening on 127.0.0.1:\(p, privacy: .public)")
+                    if !resumed { resumed = true; cont.resume(returning: p) }
+                case .failed(let e):
+                    logger.error("[door] failed: \(e.localizedDescription, privacy: .public)")
+                    self.listener = nil
+                    self.boundPort = 0
+                    if !resumed { resumed = true; cont.resume(throwing: e) }
+                case .cancelled:
+                    self.listener = nil
+                    self.boundPort = 0
+                default: break
+                }
+            }
+            l.newConnectionHandler = { [weak self] c in self?.accept(c) }
+            queue.sync { listener = l }
+            l.start(queue: queue)
+        }
+    }
+
+    func stop() {
+        queue.sync {
+            listener?.cancel()
+            listener = nil
+            for c in conns.values { c.nw.cancel() }
+            conns.removeAll()
+            held.removeAll()
+            boundPort = 0
+        }
+    }
+
+    // MARK: - Connections (on `queue`)
+
+    private func accept(_ nw: NWConnection) {
+        if conns.count >= Self.maxConnections {
+            // Full: the oldest connection with no paired client makes room.
+            // Paired ones are never pushed out by a newcomer.
+            guard let (key, oldest) = conns.filter({ !$0.value.paired })
+                .min(by: { $0.value.opened < $1.value.opened }) else {
+                logger.warning("[door] full of proven clients, refusing a connection")
+                nw.cancel()
+                return
+            }
+            logger.notice("[door] full, closing the oldest unproven connection")
+            conns[key] = nil
+            oldest.nw.cancel()
+        }
+        let c = Conn(nw)
+        conns[ObjectIdentifier(c)] = c
+        queue.asyncAfter(deadline: .now() + Self.proveWithin) { [weak self, weak c] in
+            guard let self, let c, !c.paired, self.conns[ObjectIdentifier(c)] != nil else { return }
+            self.conns[ObjectIdentifier(c)] = nil
+            c.nw.cancel()
+        }
+        nw.stateUpdateHandler = { [weak self, weak c] state in
+            guard let self, let c else { return }
+            switch state {
+            case .failed, .cancelled: self.conns[ObjectIdentifier(c)] = nil
+            default: break
+            }
+        }
+        nw.start(queue: queue)
+        receive(c)
+        // A (re)connecting client: replies approved in the app may be
+        // waiting in the outbox if a signal was missed.
+        Self.onConnect?()
+    }
+
+    /// Called on each accepted connection (the host flushes `FipsOutbox`).
+    nonisolated(unsafe) static var onConnect: (@Sendable () -> Void)?
+
+    private func receive(_ c: Conn) {
+        c.nw.receiveMessage { [weak self, weak c] data, _, _, error in
+            guard let self, let c else { return }
+            if let data, !data.isEmpty { self.handle(data, from: c) }
+            if error == nil, self.conns[ObjectIdentifier(c)] != nil { self.receive(c) }
+            else { c.nw.cancel(); self.conns[ObjectIdentifier(c)] = nil }
+        }
+    }
+
+    private func send(_ msg: [Any], to c: Conn) {
+        guard let data = try? JSONSerialization.data(withJSONObject: msg, options: [.withoutEscapingSlashes]) else { return }
+        let meta = NWProtocolWebSocket.Metadata(opcode: .text)
+        let ctx = NWConnection.ContentContext(identifier: "nip01", metadata: [meta])
+        c.nw.send(content: data, contentContext: ctx, isComplete: true, completion: .contentProcessed { _ in })
+    }
+
+    private func handle(_ data: Data, from c: Conn) {
+        guard let msg = try? JSONSerialization.jsonObject(with: data) as? [Any],
+              let verb = msg.first as? String else {
+            send(["NOTICE", "invalid: not a NIP-01 message"], to: c)
+            return
+        }
+        switch verb {
+        case "REQ":
+            guard msg.count >= 2, let sub = msg[1] as? String, !sub.isEmpty, sub.count <= 64 else {
+                send(["NOTICE", "invalid: REQ"], to: c); return
+            }
+            if c.subs[sub] == nil, c.subs.count >= Self.maxSubsPerConnection {
+                send(["CLOSED", sub, "error: too many subscriptions"], to: c); return
+            }
+            let filters = msg.dropFirst(2).compactMap { $0 as? [String: Any] }
+            c.subs[sub] = filters
+            send(["EOSE", sub], to: c)
+            replayHeld(to: c)
+        case "CLOSE":
+            if msg.count >= 2, let sub = msg[1] as? String { c.subs[sub] = nil }
+        case "EVENT":
+            guard msg.count >= 2, let ev = msg[1] as? [String: Any] else {
+                send(["NOTICE", "invalid: EVENT"], to: c); return
+            }
+            take(ev, from: c)
+        case "AUTH":
+            // Nothing here is gated by relay AUTH; NIP-46 encryption is the gate.
+            if msg.count >= 2, let ev = msg[1] as? [String: Any], let id = ev["id"] as? String {
+                send(["OK", id, true, ""], to: c)
+            }
+        default:
+            send(["NOTICE", "unsupported: \(verb.prefix(16))"], to: c)
+        }
+    }
+
+    /// A kind:24133 request for an account on this phone goes to the signer,
+    /// once its signature checks and it is fresh and not a replay.
+    private func take(_ ev: [String: Any], from c: Conn) {
+        let id = ev["id"] as? String ?? ""
+        let kind = (ev["kind"] as? Int) ?? (ev["kind"] as? NSNumber)?.intValue ?? -1
+        guard kind == 24133 else {
+            send(["OK", id, false, "blocked: this is a NIP-46 signer, not a relay"], to: c); return
+        }
+        let at = (ev["created_at"] as? Double) ?? Double(ev["created_at"] as? Int ?? 0)
+        guard abs(Date().timeIntervalSince1970 - at) <= Self.maxSkew else {
+            send(["OK", id, false, "invalid: created_at too far from now"], to: c); return
+        }
+        guard !id.isEmpty, !seenSet.contains(id) else {
+            send(["OK", id, false, "duplicate: already taken"], to: c); return
+        }
+        guard c.inFlight < Self.maxInFlight else {
+            send(["OK", id, false, "rate-limited: too many requests in flight"], to: c); return
+        }
+        // Only the first `p` tag names the account: one keychain read per
+        // message, however many tags it carries.
+        guard let target = Self.pTags(ev).first, SharedKeychain.loadNsec(for: target) != nil else {
+            send(["OK", id, false, "blocked: not addressed to a signer on this phone"], to: c); return
+        }
+        c.inFlight += 1
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let valid = await MainActor.run { LightEvent.verify(event: ev) }
+            guard let self else { return }
+            // Ids are remembered only once verified, so junk cannot push a
+            // real request out of the seen list.
+            let taken: Bool = self.queue.sync {
+                guard valid, let client = (ev["pubkey"] as? String)?.lowercased() else {
+                    c.inFlight -= 1
+                    self.send(["OK", id, false, "invalid: bad signature"], to: c)
+                    return false
+                }
+                guard !self.seenSet.contains(id) else {
+                    c.inFlight -= 1
+                    self.send(["OK", id, false, "duplicate: already taken"], to: c)
+                    return false
+                }
+                self.remember(id)
+                c.clients.insert(client)
+                if !c.paired, let account = Self.pTags(ev).first,
+                   SharedStorage.getClientPermissions(signer: account, client: client) != nil {
+                    c.paired = true
+                }
+                self.requestsTaken += 1
+                self.send(["OK", id, true, ""], to: c)
+                self.replayHeld(to: c)
+                return true
+            }
+            guard taken else { return }
+            await FipsDoorDispatch.process(ev, signerPubkey: target)
+            self.queue.async { c.inFlight -= 1 }
+        }
+    }
+
+    private func remember(_ id: String) {
+        seenIds.append(id)
+        seenSet.insert(id)
+        if seenIds.count > 1024 {
+            let old = seenIds.removeFirst()
+            seenSet.remove(old)
+        }
+    }
+
+    // MARK: - Answers
+
+    /// Hands a signed answer to the connections that proved its client (its
+    /// `p` tag), on their matching subscriptions; held for a reconnecting
+    /// client when none took it. True when sent or held.
+    func deliver(_ event: [String: Any]) async -> Bool {
+        queue.sync {
+            if !send(event, toProven: conns.values) {
+                held.removeAll { Date().timeIntervalSince($0.at) > Self.bufferTTL }
+                held.append((Date(), event))
+                if held.count > Self.maxBuffered { held.removeFirst(held.count - Self.maxBuffered) }
+            }
+            return true
+        }
+    }
+
+    /// Held answers whose client `c` has proved, on its matching subs.
+    private func replayHeld(to c: Conn) {
+        held.removeAll { Date().timeIntervalSince($0.at) > Self.bufferTTL }
+        held = held.filter { !send($0.event, toProven: [c]) }
+    }
+
+    @discardableResult
+    private func send<S: Sequence>(_ event: [String: Any], toProven candidates: S) -> Bool where S.Element == Conn {
+        guard let client = Self.pTags(event).first else { return false }
+        var sent = false
+        for c in candidates where c.clients.contains(client) {
+            for (sub, filters) in c.subs where Self.matches(event, filters) {
+                send(["EVENT", sub, event], to: c)
+                sent = true
+            }
+        }
+        return sent
+    }
+
+    // MARK: - Pure helpers
+
+    static func pTags(_ ev: [String: Any]) -> [String] {
+        (ev["tags"] as? [[Any]] ?? []).compactMap { t in
+            guard t.count >= 2, t[0] as? String == "p", let v = t[1] as? String else { return nil }
+            return v.lowercased()
+        }
+    }
+
+    /// NIP-01 filter match on the fields a NIP-46 client uses.
+    static func matches(_ ev: [String: Any], _ filters: [[String: Any]]) -> Bool {
+        filters.contains { f in
+            if let kinds = f["kinds"] as? [Any] {
+                let k = (ev["kind"] as? Int) ?? -1
+                if !kinds.contains(where: { ($0 as? Int) == k }) { return false }
+            }
+            if let authors = f["authors"] as? [String], !authors.contains(ev["pubkey"] as? String ?? "") { return false }
+            if let ids = f["ids"] as? [String], !ids.contains(ev["id"] as? String ?? "") { return false }
+            if let ps = f["#p"] as? [String] {
+                let have = Set(pTags(ev))
+                if !ps.contains(where: { have.contains($0.lowercased()) }) { return false }
+            }
+            if let since = (f["since"] as? Int) ?? (f["since"] as? Double).map(Int.init) {
+                let at = (ev["created_at"] as? Int) ?? 0
+                // A held answer can predate a fresh REQ's "since now": allow a minute.
+                if at < since - 60 { return false }
+            }
+            return true
+        }
+    }
+}

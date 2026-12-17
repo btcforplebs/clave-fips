@@ -2,8 +2,8 @@ import SwiftUI
 import NostrSDK
 
 /// Detailed view of a paired client connection: name, pubkey (hex + npub),
-/// origin URL, connect/last-seen timestamps, total requests handled, and
-/// the relay set the proxy watches on this client's behalf. Reachable from
+/// origin URL, connect/last-seen timestamps and total requests handled. The
+/// app reaches the signer over FIPS, so there is no relay set. Reachable from
 /// the ClientDetailView toolbar overflow menu.
 struct ConnectionInfoSheet: View {
     let perms: ClientPermissions
@@ -43,16 +43,6 @@ struct ConnectionInfoSheet: View {
                     labeled("Last seen", value: absoluteDate(perms.lastSeen))
                     if let cc = connectedClient {
                         labeled("Total requests", value: "\(cc.requestCount)")
-                    }
-                }
-
-                if let cc = connectedClient, !cc.relayUrls.isEmpty {
-                    Section("Paired relays") {
-                        ForEach(cc.relayUrls, id: \.self) { url in
-                            Text(url)
-                                .font(.system(.caption, design: .monospaced))
-                                .textSelection(.enabled)
-                        }
                     }
                 }
             }

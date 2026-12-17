@@ -1,14 +1,8 @@
 import SwiftUI
 
-/// Educational sheet shown from the Connect tab's help link. Explains the
-/// difference between Nostrconnect and Bunker pairing, plus the same-device
-/// gotcha where iOS can pause the other app's WebSocket while the user is
-/// in Clave approving — which causes nostrconnect handshakes to fail
-/// silently on same-device pairings.
-///
-/// Copy aims at users who don't already know the protocol — names the two
-/// URI schemes by their literal prefix (`nostrconnect://`, `bunker://`) so
-/// the strings users actually see in other apps are recognizable.
+/// Help sheet from the Connect tab: how FIPS sign-in works, in three steps,
+/// plus what Meshign refuses. Names the link's literal prefix (`bunker://`
+/// with `fips=`) so people recognize it in other apps.
 struct ConnectHelpSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -16,28 +10,27 @@ struct ConnectHelpSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Clave supports two ways to pair with a Nostr app.")
+                    Text("Meshign signs for other Nostr apps over the FIPS mesh only.")
                         .font(.body)
 
-                    methodCard(
-                        title: "Nostrconnect",
-                        scheme: "nostrconnect://",
-                        body: "The other app generates a code and shows it to you. You scan or paste it into Clave, pick which account to use, and approve. The app starts working immediately."
-                    )
+                    VStack(alignment: .leading, spacing: 12) {
+                        step(1, "Copy the sign-in link, or let the other app scan its code.")
+                        step(2, "Paste it where the app asks for a bunker link. That app needs FIPS on its device too.")
+                        step(3, "The app reaches this phone through the mesh, on the signer's door (port 4846).")
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
 
-                    methodCard(
-                        title: "Bunker",
-                        scheme: "bunker://",
-                        body: "Clave generates a code for one of your accounts. You copy it and paste it into the other app. The app uses Clave to sign on your behalf going forward."
-                    )
+                    linkCard
 
-                    sameDeviceCallout
+                    refusedCallout
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 24)
             }
-            .navigationTitle("Nostrconnect vs Bunker")
+            .navigationTitle("FIPS sign-in")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -50,19 +43,34 @@ struct ConnectHelpSheet: View {
         .presentationBackground(Color(.systemGroupedBackground))
     }
 
-    private func methodCard(title: String, scheme: String, body: String) -> some View {
+    private func step(_ n: Int, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text("\(n)")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(Color.teal))
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Step \(n). \(text)")
+    }
+
+    private var linkCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(title)
-                    .font(.headline)
-                Text(scheme)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color(.tertiarySystemGroupedBackground), in: Capsule())
-            }
-            Text(body)
+            Text("What the link holds")
+                .font(.headline)
+            Text("bunker://<key>?fips=<node>&fips_port=4846&secret=…")
+                .font(.system(.caption, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 6))
+            Text("Your Nostr public key, this phone's FIPS node, and a one-time secret. No relay and no IP address.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -71,15 +79,16 @@ struct ConnectHelpSheet: View {
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private var sameDeviceCallout: some View {
+    private var refusedCallout: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.bubble.fill")
+                Image(systemName: "nosign")
                     .foregroundStyle(.orange)
-                Text("Same-device pairing")
+                    .accessibilityHidden(true)
+                Text("No relays")
                     .font(.subheadline.weight(.semibold))
             }
-            Text("When the other app is on this same iPhone, prefer Bunker. With Nostrconnect, iOS may pause the other app's connection while you switch to Clave to approve — the handshake can fail silently. With Bunker, the other app initiates the connection at its own pace, so iOS doesn't interrupt it.")
+            Text("Meshign doesn't take nostrconnect:// links or relay bunker links, and never answers through a relay. If the mesh can't reach this phone, the request fails.")
                 .font(.footnote)
         }
         .padding(14)

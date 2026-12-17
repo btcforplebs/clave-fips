@@ -96,8 +96,10 @@ final class LightSignerLowTrustDeferTests: XCTestCase {
         seedClient(trust: .low)
         let req = try makeSignEventRequest(requestId: "req-low-1", kind: 1)
 
+        // FIPS-only: only a request on the FIPS door is served.
         let result = try await LightSigner.handleRequest(
-            privateKey: signerPriv, requestEvent: req)
+            privateKey: signerPriv, requestEvent: req,
+            responseRelayUrl: FipsResponseRoute.doorURL)
 
         XCTAssertEqual(result.status, "pending",
                        "low-trust sign_event must be held pending — not resolved with an error")

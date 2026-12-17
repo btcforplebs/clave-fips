@@ -16,6 +16,7 @@ final class AppStateHandshakeSignatureTests: XCTestCase {
     }
 
     func testEmptySignerPubkeysThrows() async throws {
+        try XCTSkipIf(FipsOnly.enabled, "FIPS-only: the relay handshake is refused (FipsOnlyRefusalTests)")
         let appState = await AppState()
         let dummyURI = try NostrConnectParser.parse(
             "nostrconnect://abcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabca?relay=wss%3A%2F%2Frelay.example.com&secret=s"

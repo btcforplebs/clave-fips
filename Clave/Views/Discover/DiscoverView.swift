@@ -17,7 +17,7 @@ struct DiscoverView: View {
                 VStack(spacing: 8) {
                     Text("Discover")
                         .font(.title2.weight(.semibold))
-                    Text("Find Nostr apps that work with Clave.")
+                    Text("Find Nostr apps that work with Meshign.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

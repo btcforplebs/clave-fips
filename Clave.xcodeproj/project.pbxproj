@@ -61,6 +61,14 @@
 		EFC7FD75109694C0A7F86D26 /* SharedModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFCA55B463A619311A35AF3C /* SharedModels.swift */; };
 		EFE12D1EC4CE48622767D427 /* SharedStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFEE4316AC522CDDA35AFAC1 /* SharedStorage.swift */; };
 		F60FCE012F8BCAE3000FAC0A /* ForegroundRelaySubscription.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60FCE002F8BCAE3000FAC0A /* ForegroundRelaySubscription.swift */; };
+		C1A7F1D5000000000000F002 /* FipsResponseRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A7F1D5000000000000F001 /* FipsResponseRoute.swift */; };
+		C1A7F1D5000000000000F003 /* FipsResponseRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A7F1D5000000000000F001 /* FipsResponseRoute.swift */; };
+		C1A7F1D5000000000000F012 /* FipsOnly.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A7F1D5000000000000F011 /* FipsOnly.swift */; };
+		C1A7F1D5000000000000F032 /* FipsOutbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A7F1D5000000000000F031 /* FipsOutbox.swift */; };
+		C1A7F1D5000000000000F033 /* FipsOutbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A7F1D5000000000000F031 /* FipsOutbox.swift */; };
+		C1A7F1D5000000000000F022 /* SharedKV.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A7F1D5000000000000F021 /* SharedKV.swift */; };
+		C1A7F1D5000000000000F023 /* SharedKV.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A7F1D5000000000000F021 /* SharedKV.swift */; };
+		C1A7F1D5000000000000F013 /* FipsOnly.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A7F1D5000000000000F011 /* FipsOnly.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -133,6 +141,10 @@
 		EFCA55B463A619311A35AF3C /* SharedModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedModels.swift; sourceTree = "<group>"; };
 		EFEE4316AC522CDDA35AFAC1 /* SharedStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedStorage.swift; sourceTree = "<group>"; };
 		F60FCE002F8BCAE3000FAC0A /* ForegroundRelaySubscription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForegroundRelaySubscription.swift; sourceTree = "<group>"; };
+		C1A7F1D5000000000000F001 /* FipsResponseRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FipsResponseRoute.swift; sourceTree = "<group>"; };
+		C1A7F1D5000000000000F021 /* SharedKV.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedKV.swift; sourceTree = "<group>"; };
+		C1A7F1D5000000000000F031 /* FipsOutbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FipsOutbox.swift; sourceTree = "<group>"; };
+		C1A7F1D5000000000000F011 /* FipsOnly.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FipsOnly.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -256,6 +268,10 @@
 				EF3D7A5A2F8BD020005A6545 /* LightEvent.swift */,
 				EF3D7A5B2F8BD020005A6545 /* LightRelay.swift */,
 				EF3D7A5C2F8BD020005A6545 /* LightSigner.swift */,
+				C1A7F1D5000000000000F011 /* FipsOnly.swift */,
+				C1A7F1D5000000000000F031 /* FipsOutbox.swift */,
+				C1A7F1D5000000000000F021 /* SharedKV.swift */,
+				C1A7F1D5000000000000F001 /* FipsResponseRoute.swift */,
 				9A86C31C5FB323E8838E1B3B /* NIP44v3.swift */,
 				DBF1ED9FB92F8DE75C7E1A91 /* NIP44v3Padding.swift */,
 				DD29F2B337BCFABFDB3D1E90 /* NIP44v3Keys.swift */,
@@ -470,6 +486,10 @@
 				EF6058BFB67AD8970BBE8953 /* LightEvent.swift in Sources */,
 				EF1963B89F3A6472380F1E0A /* LightRelay.swift in Sources */,
 				EF85F076F6C02095C4B6D9C4 /* LightSigner.swift in Sources */,
+				C1A7F1D5000000000000F013 /* FipsOnly.swift in Sources */,
+				C1A7F1D5000000000000F033 /* FipsOutbox.swift in Sources */,
+				C1A7F1D5000000000000F023 /* SharedKV.swift in Sources */,
+				C1A7F1D5000000000000F003 /* FipsResponseRoute.swift in Sources */,
 				DE7E10B2DE7E10B2DE7E10B2 /* DeveloperSettings.swift in Sources */,
 				F60FCE012F8BCAE3000FAC0A /* ForegroundRelaySubscription.swift in Sources */,
 				B0EBA01E2F90AB01000A0001 /* PendingApprovalBanner.swift in Sources */,
@@ -511,6 +531,10 @@
 				EF3D7A6C2F8BD107005A6545 /* LightEvent.swift in Sources */,
 				EF3D7A6B2F8BD0FD005A6545 /* LightCrypto.swift in Sources */,
 				EF3D7A6E2F8BD146005A6545 /* LightSigner.swift in Sources */,
+				C1A7F1D5000000000000F012 /* FipsOnly.swift in Sources */,
+				C1A7F1D5000000000000F032 /* FipsOutbox.swift in Sources */,
+				C1A7F1D5000000000000F022 /* SharedKV.swift in Sources */,
+				C1A7F1D5000000000000F002 /* FipsResponseRoute.swift in Sources */,
 				EF3D7A6A2F8BD0D1005A6545 /* Bech32.swift in Sources */,
 				EF3D7A692F8BD0C5005A6545 /* SharedKeychain.swift in Sources */,
 				EF3D7A6D2F8BD139005A6545 /* LightRelay.swift in Sources */,
@@ -699,7 +723,10 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.Clave;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.ClaveFIPS;
+				INFOPLIST_KEY_CFBundleDisplayName = Meshign;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -738,7 +765,10 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.Clave;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.ClaveFIPS;
+				INFOPLIST_KEY_CFBundleDisplayName = Meshign;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Clave Distribution";
@@ -762,7 +792,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.4;
 				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.ClaveTests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.ClaveFIPSTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -784,7 +814,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.4;
 				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.ClaveTests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.ClaveFIPSTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -804,7 +834,7 @@
 				DEVELOPMENT_TEAM = 944AF56S27;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.ClaveUITests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.ClaveFIPSUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -824,7 +854,7 @@
 				DEVELOPMENT_TEAM = 944AF56S27;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.ClaveUITests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.ClaveFIPSUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -854,7 +884,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.Clave.ClaveNSE;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.ClaveFIPS.ClaveNSE;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -886,7 +916,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.1;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.Clave.ClaveNSE;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.ClaveFIPS.ClaveNSE;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "ClaveNSE Distribution";

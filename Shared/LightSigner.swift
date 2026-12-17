@@ -65,6 +65,16 @@ enum LightSigner {
         // bucket — non-fatal but bounded.
         let signerPubkey = (try? LightEvent.pubkeyHex(from: privateKey)) ?? ""
 
+        // FIPS-only: answer only what came in on the FIPS door. A request from
+        // a relay, a push wake or a nostrconnect handshake is dropped without
+        // a reply (a reply would have to go out through a relay).
+        if FipsOnly.refusesRequest(responseRelayUrl: responseRelayUrl,
+                                   responseRelayCount: responseRelays?.count ?? 0) {
+            logger.notice("[LightSigner] FIPS-only: refused a request that did not come in on the FIPS door sender=\(senderPubkey.prefix(8), privacy: .public)")
+            return RequestResult(method: "unknown", eventKind: nil, clientPubkey: senderPubkey,
+                                 status: "blocked", errorMessage: nil)
+        }
+
         // Signature verification (path-wide) — PHASE 2: ENFORCED. Recompute the
         // event id + BIP-340 Schnorr verify; failure means a forged / tampered /
         // replayed-with-freshened-envelope event. Drop it SILENTLY (status
@@ -221,7 +231,7 @@ enum LightSigner {
                         logAndTrack(result: result, signerPubkey: signerPubkey, clientName: clientName)
                         try await sendErrorResponse(
                             requestId: requestId,
-                            error: "Pairing limit reached. Unpair an existing client in Clave settings.",
+                            error: "Pairing limit reached. Unpair an existing client in Meshign settings.",
                             privateKey: privateKey, senderPubkeyData: senderPubkeyData,
                             senderPubkey: senderPubkey, isNip04: isNip04,
                             responseRelays: responseRelays,
@@ -542,6 +552,9 @@ enum LightSigner {
             // nostrconnect handshake: publish to all already-connected URI relays.
             // Best-effort — accepted if at least one relay took the event.
             accepted = await publishResponseToRelays(responseRelays, event: eventDict)
+        } else if FipsResponseRoute.isDoor(responseRelayUrl) {
+            // Came in over FIPS: answer on the same door, never a relay.
+            accepted = await FipsResponseRoute.deliver(eventDict)
         } else {
             // Bunker/NSE path: publish to the relay the request came in on
             // (origin relay from push payload), falling back to the primary
@@ -828,6 +841,7 @@ enum LightSigner {
     /// does NOT touch the retry queue (the caller owns that). 6s timeout so an
     /// NSE-context await can't approach the 30s extension budget.
     static func sendProxyUnpair(clientPubkey: String, signer: String) async -> Bool {
+        if FipsOnly.enabled { return false }  // no push proxy in the FIPS-only signer
         guard !signer.isEmpty, let nsec = SharedKeychain.loadNsec(for: signer) else { return false }
         let privateKey: Data
         do { privateKey = try Bech32.decodeNsec(nsec) } catch { return false }
@@ -1018,6 +1032,8 @@ enum LightSigner {
 
         if let responseRelays = responseRelays, !responseRelays.isEmpty {
             _ = await publishResponseToRelays(responseRelays, event: eventDict)
+        } else if FipsResponseRoute.isDoor(responseRelayUrl) {
+            _ = await FipsResponseRoute.deliver(eventDict)
         } else {
             let relayUrlString = responseRelayUrl ?? SharedConstants.relayURL
             let relay = LightRelay(url: relayUrlString)

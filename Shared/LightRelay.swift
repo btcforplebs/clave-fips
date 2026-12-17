@@ -29,6 +29,8 @@ final class LightRelay: @unchecked Sendable {
     }
 
     func connect(timeout: TimeInterval = 5.0) async throws {
+        // FIPS-only signer: no relay is ever dialed, whatever path asks.
+        if FipsOnly.enabled { throw LightRelayError.invalidURL }
         guard let url = URL(string: urlString) else { throw LightRelayError.invalidURL }
         let ws = session.webSocketTask(with: url)
         ws.resume()

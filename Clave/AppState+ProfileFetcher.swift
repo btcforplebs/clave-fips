@@ -40,7 +40,7 @@ extension AppState {
     /// `.dat` (not `.jpg`) because we don't enforce the source
     /// content-type — the relay-fetched image could be PNG, WebP, etc.
     func cachedImageURL(for pubkeyHex: String) -> URL {
-        let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SharedConstants.appGroup)!
+        let container = SharedConstants.containerURL
         return container.appendingPathComponent("cached-profile-\(pubkeyHex).dat")
     }
 
@@ -84,6 +84,8 @@ extension AppState {
     /// fetchProfileIfNeeded() (current account, throttled) and
     /// refreshProfile(for:) (any account, on-demand from AccountDetailView).
     private func fetchProfile(for pubkey: String) async {
+        // FIPS-only: profiles come from relays, so they are never fetched.
+        if FipsOnly.enabled { return }
         let relays = [
             "wss://relay.powr.build",
             "wss://relay.damus.io",

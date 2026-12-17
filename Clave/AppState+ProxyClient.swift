@@ -47,6 +47,10 @@ extension AppState {
     /// per-signer success/failure timestamps via `SharedStorage` so the
     /// throttled wrapper knows which accounts need a retry.
     private func registerSignerWithProxy(signer signerPubkeyHex: String, completion: ((Bool, String) -> Void)? = nil) {
+        if FipsOnly.enabled {
+            completion?(false, FipsOnly.refusal)
+            return
+        }
         // Reload token from SharedDefaults in case it arrived after loadState()
         let token = SharedConstants.sharedDefaults.string(forKey: SharedConstants.deviceTokenKey) ?? ""
         if !token.isEmpty && deviceToken.isEmpty { deviceToken = token }
@@ -133,6 +137,7 @@ extension AppState {
     /// `ensureAllRegisteredFresh()`. Kept for callers that explicitly want
     /// current-only behavior.
     func ensureRegisteredFresh() {
+        if FipsOnly.enabled { return }  // no push proxy in the FIPS-only signer
         guard isKeyImported, !signerPubkeyHex.isEmpty else { return }
         let now = Date().timeIntervalSince1970
         // Task 5: per-signer throttle/cooldown — each account tracks its
@@ -158,6 +163,7 @@ extension AppState {
     /// where a cold-launch register POST silently failed on bad cellular for
     /// one account and the user later moved to wifi.
     func ensureAllRegisteredFresh() {
+        if FipsOnly.enabled { return }  // no push proxy in the FIPS-only signer
         guard isKeyImported, !accounts.isEmpty else { return }
         let now = Date().timeIntervalSince1970
         for account in accounts {
@@ -182,6 +188,7 @@ extension AppState {
     /// — the deleted account's pubkey kept receiving APNs pushes that NSE
     /// silently dropped (no nsec to sign with).
     func unregisterWithProxy(signer: String? = nil) {
+        if FipsOnly.enabled { return }
         let token = SharedConstants.sharedDefaults.string(forKey: SharedConstants.deviceTokenKey) ?? ""
         guard !token.isEmpty else { return }
 
@@ -232,6 +239,7 @@ extension AppState {
     /// subscriptions. Fire-and-forget from the caller's perspective; failures
     /// are queued in SharedStorage.pendingPairOps for later retry.
     func pairClientWithProxy(clientPubkey: String, relayUrls: [String], signer: String? = nil) {
+        if FipsOnly.enabled { return }  // no push proxy in the FIPS-only signer
         // Persist the client's URI relay set locally first (used by Layer 1's
         // foreground subscription). Idempotent.
         // Use the explicitly-provided signer (e.g. the current iteration of
@@ -341,6 +349,7 @@ extension AppState {
     /// leak surfaced during build 33 multi-account smoke test as
     /// "no pair found" log noise during pendingPairOps drains.
     func unpairClientWithProxy(clientPubkey: String, signer: String? = nil) {
+        if FipsOnly.enabled { return }  // no push proxy in the FIPS-only signer
         // Layer 1: the unpaired client's URI relays may no longer be needed in
         // the foreground sub's set. Refresh.
         Task { @MainActor in
@@ -359,6 +368,7 @@ extension AppState {
     /// after successful /register. Each op is retried once per drain attempt;
     /// ops that fail 3 times are removed.
     func drainPendingPairOps() {
+        if FipsOnly.enabled { return }  // no push proxy in the FIPS-only signer
         let ops = SharedStorage.getPendingPairOps()
         guard !ops.isEmpty else { return }
         for op in ops {

@@ -27,7 +27,7 @@ private struct SnapshotProtectedModifier: ViewModifier {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 56))
                     .foregroundStyle(.tint)
-                Text("Clave")
+                Text("Meshign")
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(.primary)
                 Text("Hidden while inactive")

@@ -61,6 +61,7 @@ extension AppState {
         permissions: ClientPermissions,
         progress: ((_ currentIndex: Int, _ total: Int, _ currentSigner: String) -> Void)? = nil
     ) async throws -> HandshakeResult {
+        if FipsOnly.enabled { throw ClaveError.fipsOnly }
         guard !signerPubkeys.isEmpty else {
             throw ClaveError.noSignerKey
         }

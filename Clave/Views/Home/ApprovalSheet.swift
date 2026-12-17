@@ -284,8 +284,7 @@ struct ApprovalSheet: View {
     /// self-asserted and carries no authority.
     @ViewBuilder
     private var callerAvatar: some View {
-        if let imageURLString = parsedURI.imageURL,
-           let url = URL(string: imageURLString) {
+        if let url = FipsOnly.remoteImageURL(parsedURI.imageURL) {
             AsyncImage(url: url) { phase in
                 switch phase {
                 case .success(let image):
@@ -502,12 +501,12 @@ struct ApprovalSheet: View {
     private var connectingSubtitle: String {
         switch callbackOutcome {
         case .hint(let host):
-            return "Return to \(host) to finish connecting. Clave keeps running in the background."
+            return "Return to \(host) to finish connecting. Meshign keeps running in the background."
         case .open:
             let target = CallbackTarget.displayTarget(callback: parsedURI.callback, callerURL: parsedURI.url)
             return "Taking you back to \(target ?? "your client app")…"
         case .noReturn:
-            return "Switch back to your client app to finish connecting. Clave keeps running in the background."
+            return "Switch back to your client app to finish connecting. Meshign keeps running in the background."
         }
     }
 

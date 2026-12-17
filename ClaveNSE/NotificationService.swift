@@ -147,6 +147,12 @@ class NotificationService: UNNotificationServiceExtension {
     }
 
     private func handleSigningRequest(userInfo: [AnyHashable: Any]) async -> SigningResult {
+        // FIPS-only: requests come in on the FIPS door, never through a push
+        // or a relay. Drop any push silently and fetch nothing.
+        if FipsOnly.enabled {
+            logger.notice("[ClaveNSE] FIPS-only: push dropped, no relay fetch")
+            return SigningResult(status: .noEvents)
+        }
         // Task 6: pubkey-route the Keychain lookup. APNs payload's
         // `signer_pubkey` field (Stage A proxy addition) is the primary
         // source; falls back to `currentSignerPubkeyHexKey` UserDefaults

@@ -1,8 +1,8 @@
 import Foundation
 
 enum SharedConstants {
-    static let appGroup = "group.dev.nostr.clave"
-    static let keychainService = "dev.nostr.clave.shared"
+    static let appGroup = "group.dev.nostr.clavefips"
+    static let keychainService = "dev.nostr.clavefips.shared"
     static let keychainAccount = "signer-nsec"
     static let relayURL = "wss://relay.powr.build"
     /// Base URL for the clave.casa kind:0 profile editor.
@@ -93,8 +93,18 @@ enum SharedConstants {
     /// `lastRegisterFailedAtKey`.
     static let lastRegisterTimesKey = "lastRegisterTimes"
 
-    static var sharedDefaults: UserDefaults {
-        UserDefaults(suiteName: appGroup)!
+    /// Shared state, in the Keychain group the FIPS Node tunnel also reads
+    /// (`SharedKV`): there is no App Group in this fork.
+    static let sharedDefaults = SharedKV()
+
+    /// Where the app keeps its own files (avatar cache). The App Group
+    /// container when one exists, else the app's Application Support: no
+    /// other process reads these.
+    static var containerURL: URL {
+        if let c = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) { return c }
+        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
     }
 }
 

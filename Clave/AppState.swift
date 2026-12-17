@@ -10,6 +10,7 @@ enum ClaveError: LocalizedError {
     case noRelay
     case serializationFailed
     case invalidPubkey
+    case fipsOnly
 
     var errorDescription: String? {
         switch self {
@@ -17,6 +18,7 @@ enum ClaveError: LocalizedError {
         case .noRelay: return "No relay specified"
         case .serializationFailed: return "Failed to build response"
         case .invalidPubkey: return "Invalid client public key"
+        case .fipsOnly: return "nostrconnect:// links go through relays. This build signs over FIPS only: pair with the bunker link from Meshign instead."
         }
     }
 }
@@ -324,11 +326,17 @@ final class AppState {
     /// not `@MainActor`, so the hop happens here.
     @MainActor
     func startForegroundSubscription() {
+        if FipsOnly.enabled {
+            Task { await FipsSignerNode.shared.start() }
+            return
+        }
         ForegroundRelaySubscription.shared.start()
     }
 
     @MainActor
     func stopForegroundSubscription() {
+        // FIPS-only: the node stays up; iOS suspends it with the app.
+        if FipsOnly.enabled { return }
         ForegroundRelaySubscription.shared.stop()
     }
 
