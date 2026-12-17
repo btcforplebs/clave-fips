@@ -108,7 +108,7 @@ struct PendingRequestDetailView: View {
         } else {
             VStack(alignment: .leading, spacing: 2) {
                 LabeledContent("Kind", value: "kind:\(kindInt)")
-                Text("Unknown — Clave doesn't recognize this type. Approve only if you trust this app.")
+                Text("Unknown — Meshign doesn't recognize this type. Approve only if you trust this app.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -244,7 +244,7 @@ struct PendingRequestDetailView: View {
         Section {
             EmptyView()
         } footer: {
-            Text("NIP-44 v2 — Clave cannot tell what this data represents. Upgrade your app for clearer prompts.")
+            Text("NIP-44 v2 — Meshign cannot tell what this data represents. Upgrade your app for clearer prompts.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }

@@ -724,7 +724,7 @@
 				);
 				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.ClaveFIPS;
-				INFOPLIST_KEY_CFBundleDisplayName = "Clave FIPS";
+				INFOPLIST_KEY_CFBundleDisplayName = Meshign;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -766,7 +766,7 @@
 				);
 				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.nostr.ClaveFIPS;
-				INFOPLIST_KEY_CFBundleDisplayName = "Clave FIPS";
+				INFOPLIST_KEY_CFBundleDisplayName = Meshign;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				PRODUCT_NAME = "$(TARGET_NAME)";

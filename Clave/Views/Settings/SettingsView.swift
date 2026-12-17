@@ -376,7 +376,7 @@ struct SettingsView: View {
                 Label("Copy Recent Logs (last hour)", systemImage: "doc.on.clipboard")
             }
 
-            Text("Captures Clave main-app logs only. NSE (signing) runs in a separate process and is not included — use Xcode Console for NSE logs.")
+            Text("Captures Meshign main-app logs only. NSE (signing) runs in a separate process and is not included — use Xcode Console for NSE logs.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 

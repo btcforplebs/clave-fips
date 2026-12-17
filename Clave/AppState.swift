@@ -18,7 +18,7 @@ enum ClaveError: LocalizedError {
         case .noRelay: return "No relay specified"
         case .serializationFailed: return "Failed to build response"
         case .invalidPubkey: return "Invalid client public key"
-        case .fipsOnly: return "nostrconnect:// links go through relays. This build signs over FIPS only: pair with the bunker link from Clave instead."
+        case .fipsOnly: return "nostrconnect:// links go through relays. This build signs over FIPS only: pair with the bunker link from Meshign instead."
         }
     }
 }

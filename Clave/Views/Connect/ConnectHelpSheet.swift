@@ -16,19 +16,19 @@ struct ConnectHelpSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Clave supports two ways to pair with a Nostr app.")
+                    Text("Meshign supports two ways to pair with a Nostr app.")
                         .font(.body)
 
                     methodCard(
                         title: "Nostrconnect",
                         scheme: "nostrconnect://",
-                        body: "The other app generates a code and shows it to you. You scan or paste it into Clave, pick which account to use, and approve. The app starts working immediately."
+                        body: "The other app generates a code and shows it to you. You scan or paste it into Meshign, pick which account to use, and approve. The app starts working immediately."
                     )
 
                     methodCard(
                         title: "Bunker",
                         scheme: "bunker://",
-                        body: "Clave generates a code for one of your accounts. You copy it and paste it into the other app. The app uses Clave to sign on your behalf going forward."
+                        body: "Meshign generates a code for one of your accounts. You copy it and paste it into the other app. The app uses Meshign to sign on your behalf going forward."
                     )
 
                     sameDeviceCallout
@@ -79,7 +79,7 @@ struct ConnectHelpSheet: View {
                 Text("Same-device pairing")
                     .font(.subheadline.weight(.semibold))
             }
-            Text("When the other app is on this same iPhone, prefer Bunker. With Nostrconnect, iOS may pause the other app's connection while you switch to Clave to approve — the handshake can fail silently. With Bunker, the other app initiates the connection at its own pace, so iOS doesn't interrupt it.")
+            Text("When the other app is on this same iPhone, prefer Bunker. With Nostrconnect, iOS may pause the other app's connection while you switch to Meshign to approve — the handshake can fail silently. With Bunker, the other app initiates the connection at its own pace, so iOS doesn't interrupt it.")
                 .font(.footnote)
         }
         .padding(14)

@@ -251,7 +251,7 @@ struct ConnectNostrConnectSurface: View {
                     .foregroundStyle(.tint)
                     .frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Share a code from Clave")
+                    Text("Share a code from Meshign")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                     Text("Generate a bunker URI for another app to use")

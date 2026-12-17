@@ -7,7 +7,7 @@ nonisolated enum FipsOnly {
     static let enabled = true
 
     /// Why a relay path is off, for logs and UI.
-    static let refusal = "This build of Clave signs over FIPS only and never contacts a relay."
+    static let refusal = "Meshign signs over FIPS only and never contacts a relay."
 
     /// A client-supplied picture URL, or nil in FIPS-only mode: fetching it
     /// would put the signer's own IP on the open internet and let any app that

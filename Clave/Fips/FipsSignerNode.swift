@@ -86,7 +86,7 @@ nonisolated enum FipsNodeBridge {
     static let port: UInt16 = 4240
 
     static func status(timeout: TimeInterval = 1) -> Status? {
-        let req = #"{"v":1,"op":"status","app":"Clave FIPS"}"#
+        let req = #"{"v":1,"op":"status","app":"Meshign"}"#
         guard let reply = ask(Data(req.utf8), timeout: timeout),
               let json = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any],
               json["ok"] as? String == "status" else { return nil }

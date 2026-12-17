@@ -221,7 +221,7 @@ enum LightSigner {
                         logAndTrack(result: result, signerPubkey: signerPubkey, clientName: clientName)
                         try await sendErrorResponse(
                             requestId: requestId,
-                            error: "Pairing limit reached. Unpair an existing client in Clave settings.",
+                            error: "Pairing limit reached. Unpair an existing client in Meshign settings.",
                             privateKey: privateKey, senderPubkeyData: senderPubkeyData,
                             senderPubkey: senderPubkey, isNip04: isNip04,
                             responseRelays: responseRelays,

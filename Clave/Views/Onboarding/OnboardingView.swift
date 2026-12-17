@@ -155,7 +155,7 @@ struct OnboardingView: View {
                     .accessibilityHidden(true)
                     .padding(.bottom, 8)
 
-                Text("Clave")
+                Text("Meshign")
                     .font(.largeTitle.bold())
 
                 Text("Your Nostr keys, protected.")
@@ -293,7 +293,7 @@ struct OnboardingView: View {
 
                 howItWorksRow(number: "1", text: "Copy your bunker URI from the Home screen")
                 howItWorksRow(number: "2", text: "Paste it into any Nostr client")
-                howItWorksRow(number: "3", text: "Clave signs events in the background via push notifications")
+                howItWorksRow(number: "3", text: "Meshign signs in the background through FIPS Node, even while your phone is locked")
             }
             .padding(.horizontal, 32)
 

@@ -106,7 +106,7 @@ struct HomeView: View {
             .listSectionSpacing(0)
             .scrollContentBackground(.hidden)
             .background(homeBackgroundGradient.ignoresSafeArea())
-            .navigationTitle("Clave")
+            .navigationTitle("Meshign")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

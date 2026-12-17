@@ -29,7 +29,7 @@ struct V3ExplainerCardView: View {
                 .multilineTextAlignment(.center)
 
             VStack(spacing: 12) {
-                Text("Clave can now show you what apps are doing on your behalf in much more detail.")
+                Text("Meshign can now show you what apps are doing on your behalf in much more detail.")
                     .multilineTextAlignment(.center)
 
                 Text("You'll be asked to re-grant permissions for your connected apps the next time they make a request. Your accounts and app connections are unchanged.")
