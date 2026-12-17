@@ -20,16 +20,31 @@ struct SettingsView: View {
         NavigationStack(path: $path) {
             ScrollViewReader { proxy in
                 Form {
-                    glanceSection(proxy)
-                    meshSection.id(SettingsAnchor.mesh)
-                    accountsSection.id(SettingsAnchor.keys)
-                    pairedAppsSection.id(SettingsAnchor.paired)
-                    permissionsSection
-                    aboutSection
-                    if devSettings.developerMenuUnlocked {
-                        developerSection
+                    Section {
+                        VStack(alignment: .leading, spacing: 14) {
+                            NightTopline()
+                            MetalTitle("Settings")
+                        }
+                        .padding(.top, 8)
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                    Group {
+                        accountsSection.id(SettingsAnchor.keys)
+                        fipsNodeSection.id(SettingsAnchor.mesh)
+                        pairedAppsSection.id(SettingsAnchor.paired)
+                        permissionsSection
+                        aboutSection
+                        if devSettings.developerMenuUnlocked {
+                            developerSection
+                        }
+                    }
+                    // Night Vault: no cards, hairlines between rows.
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(NV.hairline)
                 }
+                .nightPage()
+                .toolbar(.hidden, for: .navigationBar)
                 .onAppear {
                     mesh.startPolling()
                     runStillHook(proxy)
@@ -108,7 +123,7 @@ struct SettingsView: View {
                 Label("Add Account", systemImage: "plus.circle")
             }
         } header: {
-            Text("Your Nostr keys")
+            Eyebrow("Account")
         } footer: {
             Text("Your Nostr identities. Paired apps ask these keys to sign; they stay on this phone and never reach the mesh node.")
         }
@@ -182,7 +197,7 @@ struct SettingsView: View {
                 }
             }
         } header: {
-            Text("Paired apps")
+            Eyebrow("Paired apps")
         } footer: {
             Text("Apps that send signing requests to your keys over the mesh.")
         }
@@ -236,124 +251,33 @@ struct SettingsView: View {
 
     /// Three tiles that answer "am I on the mesh, which key signs, who is
     /// paired" before any scrolling. Tapping a tile jumps to its section.
-    private func glanceSection(_ proxy: ScrollViewProxy) -> some View {
+    /// FIPS Node: one status row that opens the Mesh tab.
+    private var fipsNodeSection: some View {
         let s = mesh.status
-        let meshValue: String
-        let meshTint: Color
-        switch s.reachability {
-        case .running:
-            meshValue = "\(s.linkedCount) linked"
-            meshTint = s.linkedCount > 0 ? .teal : .orange
-        case .stopped:
-            meshValue = "Off"; meshTint = .orange
-        case .unreachable:
-            meshValue = "Not found"; meshTint = .secondary
-        }
-        let account = appState.currentAccount
-        let keyTint = account.map { AccountTheme.forAccount(pubkeyHex: $0.pubkeyHex).accent } ?? .secondary
-        let pairedCount = pairedClients.count
         return Section {
-            HStack(spacing: 10) {
-                glanceTile(title: "Mesh", value: meshValue, symbol: "point.3.filled.connected.trianglepath.dotted",
-                           tint: meshTint, live: s.reachability == .running && s.linkedCount > 0) {
-                    withAnimation { proxy.scrollTo(SettingsAnchor.mesh, anchor: .top) }
-                }
-                glanceTile(title: "Nostr key", value: account?.displayLabel ?? "None", symbol: "person.crop.circle",
-                           tint: keyTint, live: false) {
-                    withAnimation { proxy.scrollTo(SettingsAnchor.keys, anchor: .top) }
-                }
-                glanceTile(title: "Paired apps", value: "\(pairedCount)", symbol: "app.connected.to.app.below.fill",
-                           tint: .indigo, live: false) {
-                    withAnimation { proxy.scrollTo(SettingsAnchor.paired, anchor: .top) }
-                }
-            }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
-        }
-    }
-
-    private func glanceTile(title: String, value: String, symbol: String, tint: Color,
-                            live: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: symbol)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(tint))
-                    Spacer()
-                    if live { StatusDot(color: .green, size: 7) }
-                }
-                Text(value)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Text(title)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground)))
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(title): \(value)")
-        .accessibilityHint("Shows the \(title) section")
-    }
-
-    // MARK: - Mesh (FIPS node)
-
-    @ViewBuilder
-    private var meshSection: some View {
-        let s = mesh.status
-        Section {
-            NavigationLink(value: MeshNavTarget.node) {
-                HStack(spacing: 12) {
-                    StatusDot(color: meshStatusColor(s))
+            Button {
+                appState.selectedTab = .mesh
+            } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: "point.3.filled.connected.trianglepath.dotted")
+                        .foregroundStyle(NV.periwinkle)
+                        .frame(width: 24)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(meshStatusTitle(s)).font(.subheadline.weight(.semibold))
-                        Text(meshStatusSubtitle(s))
-                            .font(.caption).foregroundStyle(.secondary)
+                        Text(meshStatusTitle(s)).foregroundStyle(NV.silver)
+                        Text(meshStatusSubtitle(s)).font(.caption).foregroundStyle(NV.muted)
                     }
+                    Spacer()
+                    StatusDot(color: s.reachability == .running ? NV.mint : NV.amber, size: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(NV.faint)
                 }
             }
-
-            if s.reachability != .unreachable {
-                NavigationLink(value: MeshNavTarget.node) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 8) {
-                            NodeKeyBadge()
-                            Text(MeshFormat.shortNpub(s.nodeNpub))
-                                .font(.system(.footnote, design: .monospaced))
-                        }
-                        Text("This phone on the mesh. Not your Nostr address.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-
-            if s.reachability == .running {
-                ForEach(s.sortedPeers.prefix(4)) { peer in
-                    NavigationLink(value: MeshNavTarget.peer(npub: peer.npub)) {
-                        MeshPeerRow(peer: peer)
-                    }
-                }
-                if s.peers.count > 4 {
-                    NavigationLink(value: MeshNavTarget.peers) {
-                        Text("All \(s.peers.count) peers").font(.subheadline)
-                    }
-                }
-            }
+            .accessibilityHint("Opens the Mesh tab")
         } header: {
-            Text("Mesh · FIPS node")
+            Eyebrow("FIPS Node")
         } footer: {
-            Text(s.reachability == .running
-                 ? "Peers are picked automatically and change over time. None are pinned."
-                 : "Meshign signs through the FIPS Node app's mesh.")
+            Text("Meshign signs through the FIPS Node app's mesh.")
         }
     }
 
@@ -505,7 +429,7 @@ struct SettingsView: View {
     // MARK: - Permissions
 
     private var permissionsSection: some View {
-        Section("Permissions") {
+        Section {
             NavigationLink {
                 ProtectedKindsEditor()
             } label: {
@@ -520,14 +444,16 @@ struct SettingsView: View {
 
             Text("These event kinds require in-app approval for clients set to Medium Trust.")
                 .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(NV.muted)
+        } header: {
+            Eyebrow("Approvals")
         }
     }
 
     // MARK: - About
 
     private var aboutSection: some View {
-        Section("About") {
+        Section {
             HStack {
                 Text("Version")
                 Spacer()
@@ -549,6 +475,8 @@ struct SettingsView: View {
                     versionTapTimes = []
                 }
             }
+        } header: {
+            Eyebrow("About")
         }
     }
 

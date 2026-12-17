@@ -13,7 +13,7 @@ struct ActivityRowView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(methodLabel(entry.method))
+                    Text(Self.methodLabel(entry.method))
                         .font(.subheadline.bold())
 
                     if let kind = entry.eventKind {
@@ -92,7 +92,7 @@ struct ActivityRowView: View {
     /// human-readable across all activity-log surfaces. Without this the
     /// row would show the raw RPC name (`"nip44v3_encrypt"`) which leaks
     /// implementation detail to end users.
-    private func methodLabel(_ method: String) -> String {
+    static func methodLabel(_ method: String) -> String {
         switch method {
         case "sign_event":       return "Sign event"
         case "nip04_encrypt":    return "Encrypt (NIP-04)"
@@ -107,7 +107,9 @@ struct ActivityRowView: View {
         }
     }
 
-    private var clientLabel: String {
+    private var clientLabel: String { Self.clientLabel(for: entry) }
+
+    static func clientLabel(for entry: ActivityEntry) -> String {
         // Task 7: scope by entry's signer. Falls back to current account
         // for legacy entries with empty signer. Without scoping, the
         // same client paired with two accounts could surface the wrong
@@ -119,6 +121,7 @@ struct ActivityRowView: View {
            !name.isEmpty {
             return name
         }
-        return truncatedPubkey(entry.clientPubkey)
+        let hex = entry.clientPubkey
+        return hex.count > 12 ? String(hex.prefix(8)) + "…" + String(hex.suffix(4)) : hex
     }
 }
