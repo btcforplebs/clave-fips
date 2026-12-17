@@ -1,8 +1,10 @@
 # Meshign
 
-**A NIP-46 signer for iPhone that works only over FIPS. It uses no relays and no push servers.**
+**A NIP-46 signer for iPhone that works only over the FIPS mesh. It uses no relays, no push servers and no relay fallback.**
 
-Meshign keeps your Nostr secret key (nsec) in the iPhone Keychain and signs for other Nostr apps. Requests come in over the FIPS mesh, not through a Nostr relay or a push proxy, so no server sits between the app that asks and the phone that signs.
+> **Beta.** The signer work is on [open pull requests](https://github.com/btcforplebs/meshign/pulls) and isn't on `main` yet. Try it with a secondary key.
+
+Meshign keeps your Nostr secret key (nsec) in the iPhone Keychain and signs for other Nostr apps. Requests come in over the FIPS mesh, not through a Nostr relay or a push proxy, so no relay or push server sits between the app that asks and the phone that signs. Mesh nodes on the route forward only encrypted packets.
 
 Meshign is built on [Clave](https://github.com/DocNR/clave) by DocNR. See [Credit](#credit-and-license).
 
@@ -40,14 +42,14 @@ The link carries no IP address and no relay. The `secret` works once and then ch
 | App | What it is | Status |
 |---|---|---|
 | Nostr Vault | Nostr client that reads `bunker://…?fips=` links | Works |
-| Amber FIPS | Android FIPS signer that gives out the same `bunker://…?fips=` link | In review |
+| Amber Mesh Bunker | Android FIPS signer that gives out the same `bunker://…?fips=` link | In review |
 | fips-signer-kit | A drop-in library so any Nostr app can pair with a FIPS signer | Coming |
 
 ## Limits
 
 - **One VPN at a time.** iOS runs one VPN at a time. While FIPS Node is on, another VPN can't be, and when FIPS Node is off, Meshign can't sign.
 - **64 KB per request.** NIP-44 can encrypt up to 64 KB, so very large events can't be signed over the mesh. That includes follow lists of about 990+ people, big mute lists and long articles. Apps get an error instead of a signature.
-- **FIPS only, for now.** Meshign never contacts a relay. A per-app setting to also allow relays is planned.
+- **Mesh only.** Meshign never contacts a Nostr relay. It has no push and no relay fallback, so if the mesh can't reach your phone, the request fails.
 - **iPhone only.** The app targets iPhone. There's no iPad or Mac build yet.
 
 ## Security status
