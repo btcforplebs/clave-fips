@@ -19,6 +19,6 @@ final class ConnectCodeTests: XCTestCase {
     }
 
     func testTabsHaveNoDiscover() {
-        XCTAssertEqual(MainTab.allCases.map(\.title), ["Home", "Connect", "Mesh", "Settings"])
+        XCTAssertEqual(MainTab.allCases.map(\.title), ["Home", "Connect", "Apps", "Mesh", "Settings"])
     }
 }
