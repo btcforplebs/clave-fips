@@ -1,5 +1,7 @@
+import CryptoKit
 import Foundation
 import Observation
+import P256K
 import os.log
 
 private let logger = Logger(subsystem: "dev.nostr.clave", category: "fips-node")
@@ -12,6 +14,9 @@ private let logger = Logger(subsystem: "dev.nostr.clave", category: "fips-node")
 /// What is left here:
 /// - Ask FIPS Node (its bridge, UDP 127.0.0.1:4240, `docs/BRIDGE_CONTRACT.md`
 ///   in fips-apple) whether it runs and what its node npub is, for the link.
+///   The npub comes only from a v2 `hello` the node key signed, and it is
+///   pinned on first sight: an app squatting :4240 while FIPS Node is off
+///   can't put its own key in the link (Tron audit #9).
 /// - Replies Clave signs itself (a request approved on screen) go to the
 ///   tunnel's door through `FipsOutbox`.
 /// - The tunnel's "a request waits for a tap" signal refreshes the list.
@@ -73,14 +78,22 @@ final class FipsSignerNode {
             return
         }
         #endif
-        let st = await Task.detached { FipsNodeBridge.status() }.value
+        let pinned = FipsNodePin.pinned
+        let st = await Task.detached { FipsNodeBridge.hello(pinned: pinned) }.value
         switch st {
-        case .some(let s) where s.running && !s.npub.isEmpty:
-            if nodeNpub != s.npub { logger.notice("[node] FIPS Node \(s.npub.prefix(16), privacy: .public)") }
-            nodeNpub = s.npub
+        case .node(let npub):
+            if pinned == nil { FipsNodePin.pinned = npub }
+            if nodeNpub != npub { logger.notice("[node] FIPS Node \(npub.prefix(16), privacy: .public)") }
+            nodeNpub = npub
             state = .running
-        case .some:
+        case .stopped:
             state = .failed("FIPS Node is off. Turn it on to sign.")
+        case .notYours:
+            logger.error("[node] the bridge proved a key that isn't the pinned node")
+            nodeNpub = ""
+            state = .failed(FipsNodeBridge.notYours)
+        case .tooOld:
+            state = .failed("Update FIPS Node to sign.")
         case .none:
             state = .failed("FIPS Node isn't running. Install it and turn it on to sign.")
         }
@@ -93,19 +106,87 @@ final class FipsSignerNode {
     }
 }
 
-/// The FIPS Node bridge's `status` op: one UDP datagram to 127.0.0.1:4240.
-/// No reply within about a second means FIPS Node is not running.
+/// The node npub Meshign trusts: the first one a signed `hello` proved.
+/// After that a bridge proving any other key is refused, as FIPS Node's
+/// pairing doc says (`hello_reject`).
+nonisolated enum FipsNodePin {
+    static let key = "meshign.fips.pinnedNode"
+    static var pinned: String? {
+        get { UserDefaults.standard.string(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+}
+
+/// The FIPS Node bridge's v2 `hello`: one UDP datagram to 127.0.0.1:4240,
+/// answered by the node key's signature over a fresh challenge. No reply
+/// within about a second means FIPS Node is not running.
 nonisolated enum FipsNodeBridge {
-    struct Status { let running: Bool; let npub: String }
+    enum Hello: Equatable {
+        /// The node proved this key (and it is the pinned one, if any).
+        case node(String)
+        /// The tunnel is up but the node is not running.
+        case stopped
+        /// A good signature by a key that isn't the pinned node.
+        case notYours
+        /// The node doesn't speak our api level.
+        case tooOld
+    }
 
     static let port: UInt16 = 4240
+    static let notYours = "This isn't your FIPS Node."
+    static let tag = Data("fipsnode-bridge/1/node".utf8)
 
-    static func status(timeout: TimeInterval = 1) -> Status? {
-        let req = #"{"v":1,"op":"status","app":"Meshign"}"#
-        guard let reply = ask(Data(req.utf8), timeout: timeout),
-              let json = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any],
-              json["ok"] as? String == "status" else { return nil }
-        return Status(running: json["running"] as? Bool ?? false, npub: json["npub"] as? String ?? "")
+    static func hello(pinned: String?, timeout: TimeInterval = 1) -> Hello? {
+        var nc = Data(count: 16)
+        _ = nc.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
+        // `app` only names who asks: the node answers paired or not, and a
+        // throwaway key per hello keeps nothing to track between asks.
+        guard let appKey = try? P256K.Schnorr.PrivateKey(),
+              let app = try? Bech32.encode(hrp: "npub", data: Data(appKey.xonly.bytes)) else { return nil }
+        let req = #"{"v":2,"op":"hello","api":1,"app":"\#(app)","nc":"\#(hex(nc))"}"#
+        guard let reply = ask(Data(req.utf8), timeout: timeout) else { return nil }
+        return check(reply, nc: nc, app: Data(appKey.xonly.bytes), pinned: pinned)
+    }
+
+    /// Pure: what a `hello` reply proves, for challenge `nc` from app key
+    /// `app` (32 bytes, x-only). Nil for a reply that proves nothing (bad
+    /// signature, malformed): the same as no FIPS Node.
+    static func check(_ reply: Data, nc: Data, app: Data, pinned: String?) -> Hello? {
+        guard let o = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any],
+              o["v"] as? Int == 2, o["op"] as? String == "hello" else { return nil }
+        switch o["error"] as? String {
+        case "node_stopped": return .stopped
+        case "api_level": return .tooOld
+        case .some: return nil
+        case .none: break
+        }
+        guard o["ok"] as? String == "hello",
+              let node = o["node"] as? String,
+              let dec = try? Bech32.decode(node), dec.hrp == "npub", dec.data.count == 32,
+              let ns = unhex(o["ns"] as? String, bytes: 16),
+              let sig = unhex(o["sig"] as? String, bytes: 64),
+              nc.count == 16, app.count == 32,
+              let signature = try? P256K.Schnorr.SchnorrSignature(dataRepresentation: sig) else { return nil }
+        var digest = Array(SHA256.hash(data: tag + nc + ns + app))
+        guard P256K.Schnorr.XonlyKey(dataRepresentation: dec.data).isValid(signature, for: &digest) else { return nil }
+        if let pinned, pinned != node { return .notYours }
+        return .node(node)
+    }
+
+    static func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
+
+    static func unhex(_ s: String?, bytes: Int) -> Data? {
+        guard let s, s.count == bytes * 2 else { return nil }
+        var out = Data(capacity: bytes)
+        var i = s.startIndex
+        while i < s.endIndex {
+            let j = s.index(i, offsetBy: 2)
+            guard s[i..<j].allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }),
+                  let b = UInt8(s[i..<j], radix: 16) else { return nil }
+            out.append(b)
+            i = j
+        }
+        return out
     }
 
     private static func ask(_ data: Data, timeout: TimeInterval) -> Data? {
