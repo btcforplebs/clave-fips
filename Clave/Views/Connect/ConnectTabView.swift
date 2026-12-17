@@ -6,9 +6,11 @@ import AVFoundation
 /// Show QR is the main option: Meshign's FIPS sign-in link
 /// (`bunker://<signer>?fips=<node npub>&fips_port=4846&secret=<s>`) as a big
 /// QR on a silver plate, for Nostr Vault on another device to scan. Scan and
-/// Paste read a code from the other side; Meshign is FIPS-only, so they only
-/// say what a code is and steer relay codes (nostrconnect, relay bunker
-/// links) back to Show QR. The signer itself is unchanged.
+/// Paste read a code from the other side. The one code they accept is the
+/// spec's pre-bind link (`meshign://connect?client=<hex>`, §1.1): on Allow,
+/// that client's permission is stored, and the app then finishes by scanning
+/// Meshign's QR. Relay codes (nostrconnect, relay bunker links) and anything
+/// else are refused with a card. The signer itself is unchanged.
 struct ConnectTabView: View {
 
     enum Mode: String, CaseIterable, Identifiable {
@@ -74,8 +76,10 @@ struct ConnectTabView: View {
                     Group {
                         switch mode {
                         case .show: showPane
-                        case .scan: ConnectReadPane(source: .scan) { mode = .show }
-                        case .paste: ConnectReadPane(source: .paste) { mode = .show }
+                        case .scan: ConnectReadPane(source: .scan, signerPubkey: signerPubkey,
+                                                    accountLabel: account?.displayLabel) { mode = .show }
+                        case .paste: ConnectReadPane(source: .paste, signerPubkey: signerPubkey,
+                                                     accountLabel: account?.displayLabel) { mode = .show }
                         }
                     }
                     .padding(.top, 22)
@@ -303,8 +307,69 @@ struct ConnectTabView: View {
 
 // MARK: - Scan / Paste
 
+/// The spec's pre-bind link (§1.1): `meshign://connect?client=<hex>[&name=…]`.
+/// `client` is the app's NIP-46 client pubkey (64 hex). A link naming a relay,
+/// a repeated `client`, or a client that isn't a pubkey is not a pre-bind link.
+/// `return=` is for the same-phone handoff and is ignored here.
+struct PreBindLink: Equatable {
+    let client: String
+    /// The name the link gives itself, cleaned. Never verified on Scan/Paste:
+    /// there is no opener to check, so the card says "calls itself".
+    let name: String?
+
+    init?(_ raw: String) {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let c = URLComponents(string: s),
+              c.scheme?.lowercased() == "meshign", c.host?.lowercased() == "connect",
+              c.path.isEmpty || c.path == "/" else { return nil }
+        let items = c.queryItems ?? []
+        guard !items.contains(where: { $0.name.lowercased() == "relay" }) else { return nil }
+        let clients = items.filter { $0.name.lowercased() == "client" }
+        guard clients.count == 1, let hex = clients[0].value?.lowercased(),
+              hex.count == 64, hex.allSatisfy(\.isHexDigit) else { return nil }
+        client = hex
+        name = Self.clean(items.first { $0.name.lowercased() == "name" }?.value)
+    }
+
+    /// Printable, one line, at most 40 characters; nil when nothing is left.
+    static func clean(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let kept = raw.unicodeScalars.filter {
+            !CharacterSet.controlCharacters.contains($0) && !CharacterSet.illegalCharacters.contains($0)
+        }
+        let s = String(String.UnicodeScalarView(kept)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? nil : String(s.prefix(40))
+    }
+
+    /// 'An app that calls itself "<name>"', or "An app" with no name.
+    var label: String { name.map { "An app that calls itself \"\($0)\"" } ?? "An app" }
+    var shortClient: String { "\(client.prefix(8))…\(client.suffix(8))" }
+
+    enum Outcome: Equatable { case allowed, alreadyAllowed, capReached }
+
+    /// Stores this client's permission for `signer` before its first
+    /// `connect`, the same row a bunker connect would write (medium trust,
+    /// default methods), plus the ConnectedClient row so it counts toward
+    /// the per-account cap. It has no relays: it reaches Meshign over FIPS.
+    /// An existing pairing is left as it is (a rename stays).
+    @discardableResult
+    func allow(signer: String) -> Outcome {
+        if SharedStorage.getClientPermissions(signer: signer, client: client) != nil { return .alreadyAllowed }
+        if SharedStorage.getConnectedClients(for: signer).count >= Account.maxClientsPerAccount { return .capReached }
+        let now = Date().timeIntervalSince1970
+        SharedStorage.saveClientPermissions(ClientPermissions(
+            pubkey: client, trustLevel: .medium, kindOverrides: [:],
+            methodPermissions: ClientPermissions.defaultMethodPermissions,
+            name: name, connectedAt: now, lastSeen: now, requestCount: 0,
+            signerPubkeyHex: signer))
+        SharedStorage.setClientRelayUrls(pubkey: client, relayUrls: [], signer: signer)
+        return .allowed
+    }
+}
+
 /// What a scanned or pasted code is, as far as a FIPS-only signer cares.
 enum ConnectCode: Equatable {
+    case preBind(PreBindLink) // §1.1 pre-bind: accepted, stored on Allow
     case nostrconnect      // pairs through relays: refused
     case relayBunker       // bunker link naming a relay: refused
     case fipsSignerLink    // another signer's FIPS link: belongs in a client
@@ -312,15 +377,20 @@ enum ConnectCode: Equatable {
 
     init(_ raw: String) {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if s.hasPrefix("nostrconnect://") { self = .nostrconnect }
+        if let link = PreBindLink(raw) { self = .preBind(link) }
+        else if s.hasPrefix("meshign:") && s.contains("relay=") { self = .relayBunker }
+        else if s.hasPrefix("nostrconnect://") { self = .nostrconnect }
         else if s.hasPrefix("bunker://") {
             let q = URLComponents(string: s)?.queryItems ?? []
             self = q.contains { $0.name == "fips" } ? .fipsSignerLink : .relayBunker
         } else { self = .unknown }
     }
 
+    var isAccepted: Bool { if case .preBind = self { true } else { false } }
+
     var title: String {
         switch self {
+        case .preBind(let link): "\(link.label) wants to sign in"
         case .nostrconnect: "That's a nostrconnect code"
         case .relayBunker: "That's a relay sign-in link"
         case .fipsSignerLink: "That's a signer's FIPS link"
@@ -330,6 +400,8 @@ enum ConnectCode: Equatable {
 
     var message: String {
         switch self {
+        case .preBind:
+            "Allow it, then scan Meshign's QR from that app. It signs in over FIPS, never relays."
         case .nostrconnect, .relayBunker:
             "It goes through relays, and Meshign signs over FIPS only. In Nostr Vault, pick FIPS sign-in and scan Meshign's code from Show QR."
         case .fipsSignerLink:
@@ -343,10 +415,15 @@ enum ConnectCode: Equatable {
 struct ConnectReadPane: View {
     enum Source { case scan, paste }
     let source: Source
+    /// The account Allow binds to, same as Show QR's; nil with no account.
+    let signerPubkey: String?
+    let accountLabel: String?
     let onShowQR: () -> Void
 
     @Environment(AppState.self) private var appState
     @State private var result: ConnectCode?
+    @State private var outcome: PreBindLink.Outcome?
+    @State private var allowReady = false
     @State private var cameraState: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
     @State private var text = ""
 
@@ -356,7 +433,8 @@ struct ConnectReadPane: View {
             case .scan: scanner
             case .paste: paster
             }
-            if let result { resultCard(result) }
+            if case .preBind(let link)? = result { preBindCard(link) }
+            else if let result { resultCard(result) }
             Text("Meshign signs over FIPS only. Codes that go through relays are refused.")
                 .font(.footnote)
                 .foregroundStyle(NV.muted)
@@ -403,7 +481,7 @@ struct ConnectReadPane: View {
         .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(NV.plateEdge, lineWidth: 1))
         .overlay(alignment: .bottom) {
             if result != nil {
-                Button("Scan again") { result = nil }
+                Button("Scan again") { result = nil; outcome = nil }
                     .buttonStyle(NightOutlineButtonStyle())
                     .frame(maxWidth: 180)
                     .padding(.bottom, 16)
@@ -419,7 +497,7 @@ struct ConnectReadPane: View {
                 Label("Paste from clipboard", systemImage: "doc.on.clipboard")
             }
             .buttonStyle(NightOutlineButtonStyle())
-            TextField("", text: $text, prompt: Text("bunker://… or nostrconnect://…").foregroundStyle(NV.faint))
+            TextField("", text: $text, prompt: Text("meshign://connect?client=…").foregroundStyle(NV.faint))
                 .font(.system(.footnote, design: .monospaced))
                 .foregroundStyle(NV.silver)
                 .textInputAutocapitalization(.never)
@@ -453,10 +531,80 @@ struct ConnectReadPane: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Pre-bind ask: who, for which account, the client key small. Allow
+    /// waits 3 s (the link's name is never verified here, §1.1/§1.2).
+    private func preBindCard(_ link: PreBindLink) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch outcome {
+            case nil:
+                Label(link.label, systemImage: "person.badge.key")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(NV.periwinkle)
+                Text(accountLabel.map { "Let it sign as \($0)?" } ?? "Add a Nostr key in Settings first.")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NV.silver)
+                Text("App key \(link.shortClient)")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(NV.muted)
+                Text(ConnectCode.preBind(link).message)
+                    .font(.subheadline)
+                    .foregroundStyle(NV.silver.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    Button("Cancel") { withAnimation { result = nil } }
+                        .buttonStyle(NightOutlineButtonStyle())
+                    Button(allowReady ? "Allow" : "Allow…") { allow(link) }
+                        .buttonStyle(NightOutlineButtonStyle())
+                        .disabled(!allowReady || signerPubkey == nil)
+                        .opacity(allowReady && signerPubkey != nil ? 1 : 0.45)
+                }
+                .padding(.top, 4)
+                .task(id: link.client) {
+                    allowReady = false
+                    try? await Task.sleep(for: .seconds(3))
+                    allowReady = true
+                }
+            case .allowed?, .alreadyAllowed?:
+                Label(outcome == .allowed ? "Allowed" : "Already allowed", systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(NV.mint)
+                Text("Now scan Meshign's QR from that app to finish signing in over FIPS.")
+                    .font(.subheadline)
+                    .foregroundStyle(NV.silver.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Show Meshign's QR", action: onShowQR)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(NV.periwinkle)
+                    .frame(minHeight: 44)
+            case .capReached?:
+                Label("Connection limit reached", systemImage: "nosign")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(NV.amber)
+                Text("You've reached the \(Account.maxClientsPerAccount)-app cap on this account. Unpair an app in Settings › Paired apps, then scan again.")
+                    .font(.subheadline)
+                    .foregroundStyle(NV.silver.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(NV.periwinkle.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(NV.periwinkle.opacity(0.3), lineWidth: 1))
+    }
+
+    private func allow(_ link: PreBindLink) {
+        guard let signerPubkey else { return }
+        let o = link.allow(signer: signerPubkey)
+        UINotificationFeedbackGenerator().notificationOccurred(o == .capReached ? .warning : .success)
+        withAnimation { outcome = o }
+    }
+
     private func read(_ raw: String) {
         guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let code = ConnectCode(raw)
-        UINotificationFeedbackGenerator().notificationOccurred(code == .unknown ? .error : .warning)
-        withAnimation { result = code }
+        if !code.isAccepted {
+            UINotificationFeedbackGenerator().notificationOccurred(code == .unknown ? .error : .warning)
+        }
+        withAnimation { outcome = nil; result = code }
     }
 }
