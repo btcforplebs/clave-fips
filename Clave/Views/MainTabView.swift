@@ -5,12 +5,13 @@ import SwiftUI
 /// can route between each other without a direct reference — e.g.
 /// `ConnectTabView` routes to `.home` after a successful pairing.
 enum MainTab: Hashable, CaseIterable {
-    case home, connect, mesh, settings
+    case home, connect, apps, mesh, settings
 
     var title: String {
         switch self {
         case .home: "Home"
         case .connect: "Connect"
+        case .apps: "Apps"
         case .mesh: "Mesh"
         case .settings: "Settings"
         }
@@ -20,13 +21,14 @@ enum MainTab: Hashable, CaseIterable {
         switch self {
         case .home: "house"
         case .connect: "qrcode"
+        case .apps: "square.grid.2x2"
         case .mesh: "point.3.filled.connected.trianglepath.dotted"
         case .settings: "gearshape"
         }
     }
 }
 
-/// Floating capsule tab bar (Night Vault): four tabs, the active one in
+/// Floating capsule tab bar (Night Vault): five tabs, the active one in
 /// silver with a glowing dot under it.
 struct NightTabBar: View {
     @Binding var selection: MainTab
@@ -95,6 +97,10 @@ struct MainTabView: View {
 
             ConnectTabView()
                 .tag(MainTab.connect)
+                .toolbar(.hidden, for: .tabBar)
+
+            AppsTabView()
+                .tag(MainTab.apps)
                 .toolbar(.hidden, for: .tabBar)
 
             MeshTabView()
@@ -183,7 +189,13 @@ struct MainTabView: View {
         .onAppear {
             #if DEBUG
             // Design stills: keep the explainer sheet off the screen.
-            if ProcessInfo.processInfo.environment["MESHIGN_STILL"] != nil { return }
+            if let still = ProcessInfo.processInfo.environment["MESHIGN_STILL"] {
+                // After ContentView's own still routing, which runs on appear too.
+                if still.hasPrefix("apps") {
+                    DispatchQueue.main.async { appState.selectedTab = .apps }
+                }
+                return
+            }
             #endif
             if SharedStorage.needsV3ExplainerCard() {
                 showV3ExplainerCard = true
