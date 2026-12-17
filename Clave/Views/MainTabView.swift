@@ -4,8 +4,71 @@ import SwiftUI
 /// can hold the current selection (`appState.selectedTab`) and sibling tabs
 /// can route between each other without a direct reference — e.g.
 /// `ConnectTabView` routes to `.home` after a successful pairing.
-enum MainTab: Hashable {
-    case home, activity, connect, discover, settings
+enum MainTab: Hashable, CaseIterable {
+    case home, connect, mesh, settings
+
+    var title: String {
+        switch self {
+        case .home: "Home"
+        case .connect: "Connect"
+        case .mesh: "Mesh"
+        case .settings: "Settings"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .home: "house"
+        case .connect: "qrcode"
+        case .mesh: "point.3.filled.connected.trianglepath.dotted"
+        case .settings: "gearshape"
+        }
+    }
+}
+
+/// Floating capsule tab bar (Night Vault): four tabs, the active one in
+/// silver with a glowing dot under it.
+struct NightTabBar: View {
+    @Binding var selection: MainTab
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(MainTab.allCases, id: \.self) { tab in
+                let on = tab == selection
+                Button {
+                    selection = tab
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: tab.symbol)
+                            .font(.system(size: 20, weight: on ? .semibold : .regular))
+                            .frame(height: 24)
+                        Text(tab.title)
+                            .font(.system(size: 10, weight: .semibold))
+                        Circle()
+                            .fill(on ? NV.periwinkle : .clear)
+                            .frame(width: 4, height: 4)
+                            .shadow(color: on ? NV.periwinkle : .clear, radius: 4)
+                    }
+                    .foregroundStyle(on ? NV.silver : NV.silver.opacity(0.5))
+                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 64)
+        .background(
+            Capsule().fill(.ultraThinMaterial)
+                .overlay(Capsule().fill(Color(hex: 0x0C0A28).opacity(0.78)))
+                .overlay(Capsule().stroke(NV.periwinkle.opacity(0.22), lineWidth: 1))
+                .shadow(color: .black.opacity(0.5), radius: 20, y: 18)
+        )
+        .padding(.horizontal, 22)
+        .padding(.bottom, 4)
+    }
 }
 
 struct MainTabView: View {
@@ -28,33 +91,24 @@ struct MainTabView: View {
         TabView(selection: $appState.selectedTab) {
             HomeView()
                 .tag(MainTab.home)
-                .tabItem {
-                    Label("Home", systemImage: "house.fill")
-                }
-
-            ActivityView()
-                .tag(MainTab.activity)
-                .tabItem {
-                    Label("Activity", systemImage: "list.bullet")
-                }
+                .toolbar(.hidden, for: .tabBar)
 
             ConnectTabView()
                 .tag(MainTab.connect)
-                .tabItem {
-                    Label("Connect", systemImage: "bolt.fill")
-                }
+                .toolbar(.hidden, for: .tabBar)
 
-            DiscoverView()
-                .tag(MainTab.discover)
-                .tabItem {
-                    Label("Discover", systemImage: "safari")
-                }
+            MeshTabView()
+                .tag(MainTab.mesh)
+                .toolbar(.hidden, for: .tabBar)
 
             SettingsView()
                 .tag(MainTab.settings)
-                .tabItem {
-                    Label("Settings", systemImage: "gearshape.fill")
-                }
+                .toolbar(.hidden, for: .tabBar)
+        }
+        // Night Vault floating tab bar. The system bar is hidden per tab;
+        // the inset keeps every tab's content clear of this one.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            NightTabBar(selection: $appState.selectedTab)
         }
         .onChange(of: scenePhase) { _, phase in
             handleScenePhase(phase)

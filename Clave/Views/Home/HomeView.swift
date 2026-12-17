@@ -13,6 +13,8 @@ struct HomeView: View {
     @State private var deeplinkAccountChoiceURI: NostrConnectParser.ParsedURI?
     @State private var deeplinkError: String?
     @Environment(\.scenePhase) private var scenePhase
+    @State private var mesh = FipsMeshStore.shared
+    @State private var node = FipsSignerNode.shared
 
     private var signedTodayCount: Int {
         let startOfDay = Calendar.current.startOfDay(for: Date()).timeIntervalSince1970
@@ -26,103 +28,34 @@ struct HomeView: View {
         appState.pendingApprovalQueueDepth
     }
 
-    private var sortedClients: [ClientPermissions] {
-        clients.sorted { $0.lastSeen > $1.lastSeen }
-    }
 
     var body: some View {
         NavigationStack(path: $navigationPath) {
-            List {
-                // Pending approvals moved out of the home list. The root
-                // alert in MainTabView surfaces the active request from
-                // any tab; the bell ToolbarItem opens InboxView for queue
-                // triage. The orange card is deliberately gone.
-
-                // Stage C: strip + slim bar replace the build-37 Menu identity bar.
-                // SlimIdentityBar manages its own outer padding (12pt bottom);
-                // no additional spacing added here.
-                Section {
-                    AccountStripView(onAddTapped: handleAddAccountTap)
-                    SlimIdentityBar()
-                }
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-
-                // Primary CTA — always visible. Replaces the previous
-                // in-list pairNewConnectionRow + empty-state big button.
-                Section {
-                    connectClientButton
-                }
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-
-                // Stats
-                Section {
-                    statsRow
-                }
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-
-                // Connected Clients
-                Section {
-                    if clients.isEmpty {
-                        emptyClientsHint
-                    } else {
-                        ForEach(sortedClients) { client in
-                            NavigationLink(destination: ClientDetailView(pubkey: client.pubkey)) {
-                                clientRow(client)
-                            }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                // Plain button + red tint, NOT role: .destructive.
-                                // A destructive swipe-action button makes SwiftUI
-                                // animate the row out the moment it's tapped, on
-                                // the assumption the tap deleted the item. This
-                                // action only opens a confirmation alert, so the
-                                // row springs back — the user saw the connection
-                                // vanish, reappear, then vanish again on confirm.
-                                // The tint gives the same red without the
-                                // premature removal animation.
-                                Button {
-                                    clientToUnpair = client
-                                } label: {
-                                    Label("Unpair", systemImage: "trash")
-                                }
-                                .tint(.red)
-                            }
-                        }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    NightTopline { inboxButton }
+                        .padding(.top, 8)
+                    if appState.accounts.count > 1 {
+                        AccountStripView(onAddTapped: handleAddAccountTap)
+                            .padding(.top, 12)
                     }
-                } header: {
-                    Text("Connected Clients")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .textCase(nil)
+                    hero
+                        .padding(.top, 22)
+                    NightStats(items: [
+                        .init(value: "\(clients.count)", label: clients.count == 1 ? "app paired" : "apps paired"),
+                        .init(value: "\(signedTodayCount)", label: "signed today"),
+                        .init(value: meshPeersValue, label: "mesh peers"),
+                    ])
+                    .padding(.top, 18)
+                    activityThread
+                        .padding(.top, 22)
                 }
-                .listRowBackground(Color.clear)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 24)
             }
-            .listStyle(.plain)
-            .listSectionSpacing(0)
-            .scrollContentBackground(.hidden)
-            .background(homeBackgroundGradient.ignoresSafeArea())
-            .navigationTitle("Meshign")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showInboxSheet = true
-                    } label: {
-                        Image(systemName: pendingCount > 0 ? "bell.badge.fill" : "bell")
-                            .symbolRenderingMode(.hierarchical)
-                    }
-                    .accessibilityLabel(
-                        pendingCount > 0
-                        ? "Pending requests: \(pendingCount)"
-                        : "Pending requests"
-                    )
-                }
-            }
+            .nightPage()
+            .toolbar(.hidden, for: .navigationBar)
+            .task { mesh.startPolling() }
             .refreshable {
                 refreshData()
                 await appState.refreshAllProfiles()
@@ -267,6 +200,158 @@ struct HomeView: View {
         .animation(.easeInOut(duration: 0.3), value: appState.currentAccount?.pubkeyHex)
     }
 
+    // MARK: - Night Vault pieces
+
+    private var inboxButton: some View {
+        Button {
+            showInboxSheet = true
+        } label: {
+            Image(systemName: pendingCount > 0 ? "bell.badge.fill" : "bell")
+                .symbolRenderingMode(.hierarchical)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(pendingCount > 0 ? NV.amber : NV.silver.opacity(0.7))
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel(pendingCount > 0 ? "Pending requests: \(pendingCount)" : "Pending requests")
+    }
+
+    private var meshPeersValue: String {
+        let s = mesh.status
+        guard s.reachability == .running else { return "–" }
+        return "\(s.linkedCount)/\(s.peers.count)"
+    }
+
+    /// The key bow as a silver medallion, the account's initial inside.
+    private var hero: some View {
+        let account = appState.currentAccount
+        let ready = node.state == .running
+        return HStack(spacing: 18) {
+            Button {
+                if let pk = account?.pubkeyHex { navigationPath.append(AccountNavTarget.detail(pubkey: pk)) }
+            } label: {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 34, style: .continuous)
+                        .fill(NV.plate)
+                        .frame(width: 120, height: 120)
+                        .shadow(color: .black.opacity(0.55), radius: 12, y: 10)
+                    Circle().fill(Color(hex: 0x2A1F8A)).frame(width: 60, height: 60)
+                    if let account {
+                        CachedAccountAvatarView(pubkeyHex: account.pubkeyHex,
+                                                displayLabel: account.displayLabel, size: 56)
+                            .clipShape(Circle())
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Account details")
+
+            VStack(alignment: .leading, spacing: 0) {
+                Eyebrow("Signing as")
+                Text(account?.displayLabel ?? "No key")
+                    .font(.system(size: 28, weight: .bold))
+                    .foregroundStyle(NV.silver)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .padding(.top, 4)
+                Text(account.map { shortNpub($0.pubkeyHex) } ?? "")
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundStyle(NV.muted)
+                    .padding(.top, 2)
+                GlowPill(text: ready ? "Ready · signs while locked" : "FIPS Node off",
+                         color: ready ? NV.mint : NV.amber)
+                    .padding(.top, 10)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var recentActivity: [ActivityEntry] {
+        Array(activityLog.sorted { $0.timestamp > $1.timestamp }.prefix(6))
+    }
+
+    /// Activity as one glowing mesh thread with a node per request.
+    private var activityThread: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Eyebrow("Signing activity")
+                Spacer()
+                if !activityLog.isEmpty {
+                    NavigationLink {
+                        ActivityView()
+                    } label: {
+                        Text("See all").font(.system(size: 13, weight: .semibold)).foregroundStyle(NV.periwinkle)
+                    }
+                }
+            }
+            if recentActivity.isEmpty {
+                Text("Nothing signed yet. Pair an app from **Connect**, and what it asks for shows here.")
+                    .font(.subheadline)
+                    .foregroundStyle(NV.muted)
+                    .padding(.top, 4)
+            } else {
+                ZStack(alignment: .topLeading) {
+                    LinearGradient(colors: [NV.periwinkle, NV.periwinkle.opacity(0.05)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(width: 2)
+                        .padding(.leading, 6).padding(.top, 8).padding(.bottom, 26)
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(recentActivity) { entry in
+                            NavigationLink {
+                                ActivityDetailView(entry: entry)
+                            } label: {
+                                threadRow(entry)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func threadRow(_ entry: ActivityEntry) -> some View {
+        let color: Color
+        switch entry.status {
+        case "signed": color = NV.periwinkle
+        case "pending": color = NV.amber
+        default: color = NV.coral
+        }
+        let filled = entry.status == "signed"
+        let title = (entry.signedSummary?.isEmpty == false ? entry.signedSummary! : ActivityRowView.methodLabel(entry.method))
+        let prefix = entry.status == "signed" ? "" : (entry.status == "pending" ? "Asked: " : "Refused: ")
+        return HStack(alignment: .top, spacing: 16) {
+            Circle()
+                .strokeBorder(color, lineWidth: 2)
+                .background(Circle().fill(filled ? color : NV.ink))
+                .frame(width: 13, height: 13)
+                .shadow(color: color.opacity(0.4), radius: 5)
+                .padding(.top, 4)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(prefix + title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(NV.silver)
+                        .lineLimit(1)
+                    Spacer()
+                    Text(relativeTime(entry.timestamp))
+                        .font(.system(size: 13))
+                        .foregroundStyle(NV.muted)
+                }
+                Text(ActivityRowView.clientLabel(for: entry))
+                    .font(.system(size: 13))
+                    .foregroundStyle(NV.muted)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.bottom, 18)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private func shortNpub(_ hex: String) -> String {
+        guard let npub = try? Nip19.encodeNpub(pubkeyHex: hex), npub.count > 16 else { return truncatedPubkey(hex) }
+        return "\(npub.prefix(10))…\(npub.suffix(4))"
+    }
+
     // MARK: - Add-account routing
 
     private func handleAddAccountTap() {
@@ -285,156 +370,6 @@ struct HomeView: View {
         let label = appState.currentAccount?.displayLabel
             ?? String(appState.signerPubkeyHex.prefix(8))
         return "Unpair \(clientName) from @\(label)?"
-    }
-
-    // MARK: - Background gradient
-
-    private var homeBackgroundGradient: some View {
-        let theme: AccountTheme
-        if let current = appState.currentAccount {
-            theme = AccountTheme.forAccount(pubkeyHex: current.pubkeyHex)
-        } else {
-            theme = AccountTheme.palette[0]
-        }
-        return LinearGradient(
-            stops: [
-                .init(color: theme.start.opacity(0.42), location: 0.0),
-                .init(color: theme.end.opacity(0.22), location: 0.35),
-                .init(color: theme.end.opacity(0.10), location: 0.70),
-                .init(color: theme.start.opacity(0.04), location: 1.0),
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-    }
-
-    // MARK: - Stats Row
-
-    private var statsRow: some View {
-        HStack(spacing: 12) {
-            statCard(title: "Signed Today", value: "\(signedTodayCount)", icon: "checkmark.circle.fill", color: .green)
-            statCard(title: "Clients", value: "\(clients.count)", icon: "person.2.fill", color: .blue)
-            // Pending tile routes to the same InboxView the bell opens —
-            // a second affordance for the user to manage pending requests
-            // without hunting for the bell. Wrapped in a Button so the
-            // tile gets the standard tap-highlight; the visual treatment
-            // stays identical to the non-tappable tiles. (Signed Today /
-            // Clients aren't tappable here — Bug 6 in BACKLOG covers
-            // routing those to filtered Activity, separate sprint.)
-            Button {
-                showInboxSheet = true
-            } label: {
-                statCard(title: "Pending", value: "\(pendingCount)", icon: "clock.badge.exclamationmark.fill", color: .orange)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens the pending requests inbox")
-        }
-        .padding(.horizontal)
-    }
-
-    private func statCard(title: String, value: String, icon: String, color: Color) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.title3)
-                .foregroundStyle(color)
-            Text(value)
-                .font(.title2.bold())
-                .foregroundStyle(.primary)
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    // MARK: - Connect Tab Hint
-
-    /// Text hint that replaces the old "Connect a Client" primary CTA button.
-    /// Connect is now its own top-level tab — the button is gone. This hint
-    /// sits in the same slot (above stats / below the mini bar) and directs
-    /// users to the correct entry point.
-    private var connectClientButton: some View {
-        Text("Tap **Connect** in the tab bar to pair your first app.")
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding()
-    }
-
-    // MARK: - Connected Clients
-
-    /// Small in-list hint shown when no clients are paired. The primary CTA
-    /// lives above stats now (`connectClientButton`), so this surface stays
-    /// minimal — just enough text to confirm "yes, you're looking at an
-    /// empty list" without duplicating the action button.
-    private var emptyClientsHint: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "person.crop.circle.badge.plus")
-                .font(.system(size: 32))
-                .foregroundStyle(.tertiary)
-            Text("No clients connected yet")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Text("Tap **Connect** in the tab bar to get started.")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 24)
-        .listRowBackground(Color.clear)
-    }
-
-    private func clientRow(_ client: ClientPermissions) -> some View {
-        HStack(spacing: 12) {
-            // Client image or fallback avatar
-            if let url = FipsOnly.remoteImageURL(client.imageURL) {
-                AsyncImage(url: url) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    AvatarView(pubkeyHex: client.pubkey, name: client.name, size: 32)
-                }
-                .frame(width: 32, height: 32)
-                .clipShape(Circle())
-            } else {
-                AvatarView(pubkeyHex: client.pubkey, name: client.name, size: 32)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(client.name ?? truncatedPubkey(client.pubkey))
-                        .font(.subheadline)
-                    trustBadge(client.trustLevel)
-                }
-                Text("Last seen \(relativeTime(client.lastSeen))")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            Text("\(client.requestCount)")
-                .font(.caption.bold())
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Color.accentColor.opacity(0.1), in: Capsule())
-        }
-    }
-
-    private func trustBadge(_ level: TrustLevel) -> some View {
-        let (text, color): (String, Color) = switch level {
-        case .full: ("Full", .green)
-        case .medium: ("Medium", .blue)
-        case .low: ("Low", .orange)
-        }
-        return Text(text)
-            .font(.caption2)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(color.opacity(0.15), in: Capsule())
-            .foregroundStyle(color)
     }
 
     // MARK: - Helpers
@@ -468,6 +403,20 @@ struct HomeView: View {
         // sees only the current account's activity.
         clients = SharedStorage.getClientPermissions(forSigner: appState.signerPubkeyHex)
         activityLog = SharedStorage.getActivityLog(for: appState.signerPubkeyHex)
+        #if DEBUG
+        // Design stills: sample activity, in memory only (never stored).
+        if ProcessInfo.processInfo.environment["MESHIGN_STILL"] == "home-demo" {
+            let now = Date().timeIntervalSince1970
+            let c = String(repeating: "ab", count: 32)
+            activityLog = [
+                ActivityEntry(id: "d1", method: "sign_event", eventKind: 1, clientPubkey: c, timestamp: now - 120, status: "signed", errorMessage: nil, signedSummary: "Signed a note"),
+                ActivityEntry(id: "d2", method: "nip44_encrypt", eventKind: nil, clientPubkey: c, timestamp: now - 540, status: "signed", errorMessage: nil),
+                ActivityEntry(id: "d3", method: "sign_event", eventKind: 7, clientPubkey: c, timestamp: now - 840, status: "signed", errorMessage: nil, signedSummary: "Reacted ❤"),
+                ActivityEntry(id: "d4", method: "sign_event", eventKind: 5, clientPubkey: c, timestamp: now - 1860, status: "pending", errorMessage: nil),
+                ActivityEntry(id: "d5", method: "sign_event", eventKind: 0, clientPubkey: c, timestamp: now - 3600, status: "blocked", errorMessage: nil),
+            ]
+        }
+        #endif
         appState.refreshPendingRequests()
         appState.refreshBunkerSecret()
     }

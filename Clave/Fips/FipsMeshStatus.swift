@@ -101,6 +101,9 @@ final class FipsMeshStore {
 
     init(source: FipsStatusSource) { self.source = source }
 
+    /// True while the screens show sample data (design phase).
+    var isMock: Bool { source is MockFipsStatusSource }
+
     func refresh() async {
         status = await source.snapshot()
         loaded = true
