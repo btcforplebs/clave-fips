@@ -16,6 +16,9 @@ struct ContentView: View {
             appState.loadState()
             #if DEBUG
             FipsTestHooks.run(appState)
+            if ProcessInfo.processInfo.environment["MESHIGN_STILL"] != nil {
+                appState.selectedTab = .settings
+            }
             #endif
         }
     }

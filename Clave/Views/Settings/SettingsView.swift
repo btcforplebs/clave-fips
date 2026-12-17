@@ -14,23 +14,38 @@ struct SettingsView: View {
     @State private var showCopyLogsConfirmation = false
     @State private var showClearAllConnectionsAlert = false
     @State private var showReshowExplainerConfirmation = false
+    @State private var path = NavigationPath()
+    @State private var mesh = FipsMeshStore.shared
+    @State private var didRunStillHook = false
 
     var body: some View {
-        NavigationStack {
-            Form {
-                accountsSection
-                connectionsSection
-                permissionsSection
-                pushProxySection
-                relaySection
-                aboutSection
-                if devSettings.developerMenuUnlocked {
-                    developerSection
+        NavigationStack(path: $path) {
+            ScrollViewReader { proxy in
+                Form {
+                    glanceSection(proxy)
+                    meshSection.id(SettingsAnchor.mesh)
+                    accountsSection.id(SettingsAnchor.keys)
+                    pairedAppsSection.id(SettingsAnchor.paired)
+                    permissionsSection
+                    advancedSection
+                    aboutSection
+                    if devSettings.developerMenuUnlocked {
+                        developerSection
+                    }
+                }
+                .onAppear {
+                    loadSettings()
+                    mesh.startPolling()
+                    runStillHook(proxy)
                 }
             }
             .navigationTitle("Settings")
-            .onAppear {
-                loadSettings()
+            .navigationDestination(for: MeshNavTarget.self) { target in
+                switch target {
+                case .node: MeshNodeView()
+                case .peers: MeshPeersView()
+                case .peer(let npub): MeshPeerDetailView(npub: npub)
+                }
             }
             // Stage C: route AccountNavTarget.detail to AccountDetailView.
             // Per Apple's NavigationStack docs, .navigationDestination must be
@@ -51,7 +66,7 @@ struct SettingsView: View {
     // MARK: - Accounts (Stage C: replaces single-account "Signer Key" section)
 
     private var accountsSection: some View {
-        Section("Accounts") {
+        Section {
             ForEach(appState.accounts) { account in
                 NavigationLink(value: AccountNavTarget.detail(pubkey: account.pubkeyHex)) {
                     HStack(spacing: 12) {
@@ -96,6 +111,10 @@ struct SettingsView: View {
             } label: {
                 Label("Add Account", systemImage: "plus.circle")
             }
+        } header: {
+            Text("Your Nostr keys")
+        } footer: {
+            Text("Your Nostr identities. Paired apps ask these keys to sign; they stay on this phone and never reach the mesh node.")
         }
         .sheet(isPresented: $showAddSheet) {
             AddAccountSheet()
@@ -145,28 +164,261 @@ struct SettingsView: View {
     /// from per-account clear (lives on AccountDetailView): this one wipes
     /// every pairing on the device in a single confirmation. Accounts
     /// themselves stay paired with this device.
-    @ViewBuilder
-    private var connectionsSection: some View {
-        if totalConnectionCount > 0 {
-            Section("Connections") {
+    private var pairedAppsSection: some View {
+        let clients = pairedClients
+        return Section {
+            if clients.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("No apps paired yet").font(.subheadline)
+                    Text("Pair a Nostr app from the Connect tab.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                ForEach(clients) { client in
+                    NavigationLink(destination: ClientDetailView(pubkey: client.pubkey)) {
+                        pairedAppRow(client)
+                    }
+                }
                 Button(role: .destructive) {
                     showClearAllConnectionsAlert = true
                 } label: {
-                    Label("Clear all connections for all accounts",
-                          systemImage: "link.badge.minus")
+                    Label("Unpair all apps", systemImage: "link.badge.minus")
                 }
             }
-            .alert("Clear all connections?",
-                   isPresented: $showClearAllConnectionsAlert) {
-                Button("Clear \(totalConnectionCount) connection\(totalConnectionCount == 1 ? "" : "s")",
-                       role: .destructive) {
-                    performClearAllConnections()
+        } header: {
+            Text("Paired apps")
+        } footer: {
+            Text("Apps that send signing requests to your keys over the mesh.")
+        }
+        .alert("Clear all connections?",
+               isPresented: $showClearAllConnectionsAlert) {
+            Button("Clear \(totalConnectionCount) connection\(totalConnectionCount == 1 ? "" : "s")",
+                   role: .destructive) {
+                performClearAllConnections()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(clearAllConnectionsMessage)
+        }
+    }
+
+    private func pairedAppRow(_ client: ConnectedClient) -> some View {
+        let owner = appState.accounts.first { $0.pubkeyHex == client.signerPubkeyHex }
+        let ago = MeshFormat.ago(Date(timeIntervalSince1970: client.lastSeen))
+        return HStack(spacing: 12) {
+            AvatarView(pubkeyHex: client.pubkey, name: client.name ?? "", size: 32)
+                .frame(width: 32, height: 32)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(client.name ?? "Unnamed app").font(.subheadline.bold())
+                Text("signs as \(owner?.displayLabel ?? "an account") · used \(ago)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Text("\(client.requestCount)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("\(client.requestCount) requests")
+        }
+    }
+
+    /// Every paired app on the device, most recently used first.
+    private var pairedClients: [ConnectedClient] {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MESHIGN_MOCK_PAIRED"] == "1" {
+            return MockPairedApps.clients(signer: appState.currentAccount?.pubkeyHex ?? "")
+        }
+        #endif
+        return appState.accounts
+            .flatMap { SharedStorage.getConnectedClients(for: $0.pubkeyHex) }
+            .sorted { $0.lastSeen > $1.lastSeen }
+    }
+
+    // MARK: - At a glance
+
+    /// Three tiles that answer "am I on the mesh, which key signs, who is
+    /// paired" before any scrolling. Tapping a tile jumps to its section.
+    private func glanceSection(_ proxy: ScrollViewProxy) -> some View {
+        let s = mesh.status
+        let meshValue: String
+        let meshTint: Color
+        switch s.reachability {
+        case .running:
+            meshValue = "\(s.linkedCount) linked"
+            meshTint = s.linkedCount > 0 ? .teal : .orange
+        case .stopped:
+            meshValue = "Off"; meshTint = .orange
+        case .unreachable:
+            meshValue = "Not found"; meshTint = .secondary
+        }
+        let account = appState.currentAccount
+        let keyTint = account.map { AccountTheme.forAccount(pubkeyHex: $0.pubkeyHex).accent } ?? .secondary
+        let pairedCount = pairedClients.count
+        return Section {
+            HStack(spacing: 10) {
+                glanceTile(title: "Mesh", value: meshValue, symbol: "point.3.filled.connected.trianglepath.dotted",
+                           tint: meshTint, live: s.reachability == .running && s.linkedCount > 0) {
+                    withAnimation { proxy.scrollTo(SettingsAnchor.mesh, anchor: .top) }
                 }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(clearAllConnectionsMessage)
+                glanceTile(title: "Nostr key", value: account?.displayLabel ?? "None", symbol: "person.crop.circle",
+                           tint: keyTint, live: false) {
+                    withAnimation { proxy.scrollTo(SettingsAnchor.keys, anchor: .top) }
+                }
+                glanceTile(title: "Paired apps", value: "\(pairedCount)", symbol: "app.connected.to.app.below.fill",
+                           tint: .indigo, live: false) {
+                    withAnimation { proxy.scrollTo(SettingsAnchor.paired, anchor: .top) }
+                }
+            }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+        }
+    }
+
+    private func glanceTile(title: String, value: String, symbol: String, tint: Color,
+                            live: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: symbol)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(tint))
+                    Spacer()
+                    if live { StatusDot(color: .green, size: 7) }
+                }
+                Text(value)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title): \(value)")
+        .accessibilityHint("Shows the \(title) section")
+    }
+
+    // MARK: - Mesh (FIPS node)
+
+    @ViewBuilder
+    private var meshSection: some View {
+        let s = mesh.status
+        Section {
+            NavigationLink(value: MeshNavTarget.node) {
+                HStack(spacing: 12) {
+                    StatusDot(color: meshStatusColor(s))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(meshStatusTitle(s)).font(.subheadline.weight(.semibold))
+                        Text(meshStatusSubtitle(s))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if s.reachability != .unreachable {
+                NavigationLink(value: MeshNavTarget.node) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            NodeKeyBadge()
+                            Text(MeshFormat.shortNpub(s.nodeNpub))
+                                .font(.system(.footnote, design: .monospaced))
+                        }
+                        Text("This phone on the mesh. Not your Nostr address.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if s.reachability == .running {
+                ForEach(s.sortedPeers.prefix(4)) { peer in
+                    NavigationLink(value: MeshNavTarget.peer(npub: peer.npub)) {
+                        MeshPeerRow(peer: peer)
+                    }
+                }
+                if s.peers.count > 4 {
+                    NavigationLink(value: MeshNavTarget.peers) {
+                        Text("All \(s.peers.count) peers").font(.subheadline)
+                    }
+                }
+            }
+        } header: {
+            Text("Mesh · FIPS node")
+        } footer: {
+            Text(s.reachability == .running
+                 ? "Peers are picked automatically and change over time. None are pinned."
+                 : "Meshign signs through the FIPS Node app's mesh.")
+        }
+    }
+
+    private func meshStatusColor(_ s: FipsMeshStatus) -> Color {
+        switch s.reachability {
+        case .running: s.linkedCount > 0 ? .green : .orange
+        case .stopped: .orange
+        case .unreachable: .red
+        }
+    }
+
+    private func meshStatusTitle(_ s: FipsMeshStatus) -> String {
+        switch s.reachability {
+        case .running: s.linkedCount > 0 ? "On the mesh" : "Looking for peers"
+        case .stopped: "FIPS Node is off"
+        case .unreachable: "FIPS Node not found"
+        }
+    }
+
+    private func meshStatusSubtitle(_ s: FipsMeshStatus) -> String {
+        switch s.reachability {
+        case .running:
+            let fastest = s.sortedPeers.first?.srttMs.map { " · best \($0) ms" } ?? ""
+            return "\(s.linkedCount) of \(s.peers.count) peers linked\(fastest)"
+        case .stopped: return "Turn it on in FIPS Node to sign"
+        case .unreachable: return "Install FIPS Node and turn it on"
+        }
+    }
+
+    // MARK: - Simulator stills (DEBUG)
+
+    /// `MESHIGN_STILL=node|peer|peers|scroll-keys|scroll-paired` opens Settings
+    /// on that screen, for design stills. DEBUG only.
+    private func runStillHook(_ proxy: ScrollViewProxy) {
+        #if DEBUG
+        guard !didRunStillHook, let still = ProcessInfo.processInfo.environment["MESHIGN_STILL"] else { return }
+        didRunStillHook = true
+        Task { @MainActor in
+            await mesh.refresh()
+            switch still {
+            case "node", "node-relays": path.append(MeshNavTarget.node)
+            case "peers": path.append(MeshNavTarget.peers)
+            case "peer", "peer-nearby":
+                let peers = mesh.status.sortedPeers
+                let pick = still == "peer-nearby"
+                    ? peers.first { $0.origin == .nearby }
+                    : peers.first { $0.advertRelays.count > 1 && $0.origin == .discovered }
+                if let p = pick {
+                    path.append(MeshNavTarget.node)
+                    path.append(MeshNavTarget.peer(npub: p.npub))
+                }
+            case "scroll-keys":
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                proxy.scrollTo(SettingsAnchor.keys, anchor: .top)
+            case "scroll-paired":
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                proxy.scrollTo(SettingsAnchor.paired, anchor: .top)
+            default: break
             }
         }
+        #endif
     }
 
     /// Sum of paired clients across every account on this device. Drives
@@ -276,6 +528,23 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: - Advanced (push proxy + signer relay, moved off the main screen)
+
+    private var advancedSection: some View {
+        Section {
+            NavigationLink {
+                Form {
+                    pushProxySection
+                    relaySection
+                }
+                .navigationTitle("Advanced")
+                .navigationBarTitleDisplayMode(.inline)
+            } label: {
+                Label("Advanced", systemImage: "slider.horizontal.3")
+            }
+        }
+    }
+
     // MARK: - Push Proxy
 
     private var pushProxySection: some View {
@@ -321,7 +590,7 @@ struct SettingsView: View {
     // MARK: - Relay
 
     private var relaySection: some View {
-        Section("Relay") {
+        Section("Signer relay") {
             HStack {
                 Text(SharedConstants.relayURL)
                     .font(.system(.body, design: .monospaced))

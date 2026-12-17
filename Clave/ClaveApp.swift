@@ -46,6 +46,10 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         registerPendingApprovalCategory()
+        #if DEBUG
+        // Design stills: no permission prompt over the screen.
+        if ProcessInfo.processInfo.environment["MESHIGN_STILL"] != nil { return true }
+        #endif
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { granted, error in
             logger.notice("[APNs] Authorization granted: \(granted), error: \(String(describing: error))")
             if granted {
