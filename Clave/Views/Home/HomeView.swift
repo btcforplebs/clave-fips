@@ -41,6 +41,8 @@ struct HomeView: View {
                     }
                     hero
                         .padding(.top, 22)
+                    FipsStatusRow(status: FipsHomeStatus(node.state))
+                        .padding(.top, 18)
                     NightStats(items: [
                         .init(value: "\(clients.count)", label: clients.count == 1 ? "app paired" : "apps paired"),
                         .init(value: "\(signedTodayCount)", label: "signed today"),
@@ -55,7 +57,10 @@ struct HomeView: View {
             }
             .nightPage()
             .toolbar(.hidden, for: .navigationBar)
-            .task { mesh.startPolling() }
+            .task {
+                mesh.startPolling()
+                await node.start()
+            }
             .refreshable {
                 refreshData()
                 await appState.refreshAllProfiles()
@@ -224,7 +229,6 @@ struct HomeView: View {
     /// The key bow as a silver medallion, the account's initial inside.
     private var hero: some View {
         let account = appState.currentAccount
-        let ready = node.state == .running
         return HStack(spacing: 18) {
             Button {
                 if let pk = account?.pubkeyHex { navigationPath.append(AccountNavTarget.detail(pubkey: pk)) }
@@ -256,9 +260,6 @@ struct HomeView: View {
                     .font(.system(size: 13, design: .monospaced))
                     .foregroundStyle(NV.muted)
                     .padding(.top, 2)
-                GlowPill(text: ready ? "Ready · signs while locked" : "FIPS Node off",
-                         color: ready ? NV.mint : NV.amber)
-                    .padding(.top, 10)
             }
             Spacer(minLength: 0)
         }
