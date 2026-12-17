@@ -1,5 +1,7 @@
 # Clave
 
+> **Beta: test with us.** This is a FIPS mesh build of [Clave](https://github.com/DocNR/clave): sign in with your signer over the mesh, no relays needed. It is new and still changing. Try it with throwaway keys, and tell us what breaks: [open an issue](https://github.com/btcforplebs/clave-fips/issues).
+
 **iOS NIP-46 remote signer. Your Nostr private key stays in the iPhone Keychain — clients sign events via encrypted push, without the app being open.**
 
 > **New to Clave?** The [FAQ](FAQ.md) answers the common questions in plain language — what it is, whether your key is safe, which clients work, and how to get started.
