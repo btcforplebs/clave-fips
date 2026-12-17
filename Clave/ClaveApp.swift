@@ -251,7 +251,18 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         }
     }
 
+    /// FIPS-only: a push never carries a request Meshign answers. Requests come
+    /// in on the FIPS door; a push would mean a relay fetch and a relay reply.
+    /// Same check as the NSE and `LightSigner`. Pure, for tests.
+    nonisolated static func handlesPushSigning(fipsOnly: Bool = FipsOnly.enabled) -> Bool {
+        !fipsOnly
+    }
+
     private func handleForegroundSigningRequest(userInfo: [AnyHashable: Any]) async {
+        guard Self.handlesPushSigning() else {
+            logger.notice("[App] FIPS-only: push dropped, no relay fetch")
+            return
+        }
         // Task 6: pubkey-route the Keychain lookup. Same payload-first /
         // currentSignerPubkeyHexKey fallback as NSE.
         let signerPubkey = SharedKeychain.resolveSignerPubkey(userInfo: userInfo)
