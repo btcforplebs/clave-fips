@@ -94,6 +94,9 @@ final class ConnectPreBindTests: XCTestCase {
             "meshign://connect?client=\(client.prefix(63))",
             "meshign://connect?client=\(client)00",
             "meshign://connect?client=\(String(repeating: "zz", count: 32))",
+            "meshign://connect?client=\(String(repeating: "\u{FF10}", count: 64))", // fullwidth 0s
+            "meshign://connect?client=\(String(repeating: "\u{0660}", count: 64))", // Arabic-Indic 0s
+            "meshign://connect?client=\(String(repeating: "%EF%BC%90", count: 64))", // fullwidth 0s, percent-encoded
             "meshign://connect?client=\(client)&client=\(signer)",
             "meshign://pair?client=\(client)",
             "meshign://connect/extra?client=\(client)",

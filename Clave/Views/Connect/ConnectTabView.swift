@@ -326,7 +326,9 @@ struct PreBindLink: Equatable {
         guard !items.contains(where: { $0.name.lowercased() == "relay" }) else { return nil }
         let clients = items.filter { $0.name.lowercased() == "client" }
         guard clients.count == 1, let hex = clients[0].value?.lowercased(),
-              hex.count == 64, hex.allSatisfy(\.isHexDigit) else { return nil }
+              hex.utf8.count == 64,
+              hex.utf8.allSatisfy({ (0x30...0x39).contains($0) || (0x61...0x66).contains($0) })
+        else { return nil } // ASCII 0-9a-f only: Character.isHexDigit takes fullwidth digits
         client = hex
         name = Self.clean(items.first { $0.name.lowercased() == "name" }?.value)
     }
