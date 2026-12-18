@@ -299,6 +299,28 @@ enum LightSigner {
                                      v3Kind: v3Kind, v3Scope: v3Scope)
             }
 
+            // Batches are all or nothing and never queued (ClientPermissions
+            // .allowsBatch): anything short of every item allowed, including
+            // no permissions row or an approval replay, gets an error and the
+            // client sends the items one by one.
+            if ClientPermissions.batchMethods[method] != nil {
+                let ok = !skipProtection && (perms?.allowsBatch(
+                    method, params: params, protectedKinds: SharedStorage.getProtectedKinds()) ?? false)
+                if !ok {
+                    logger.notice("[LightSigner] Batch \(method, privacy: .public) not fully allowed: refused")
+                    try await sendErrorResponse(
+                        requestId: requestId, error: Self.batchNotAllowed,
+                        privateKey: privateKey, senderPubkeyData: senderPubkeyData,
+                        senderPubkey: senderPubkey, isNip04: isNip04,
+                        responseRelays: responseRelays,
+                        responseRelayUrl: responseRelayUrl
+                    )
+                    return RequestResult(method: method, eventKind: nil, clientPubkey: senderPubkey,
+                                         status: "blocked", errorMessage: Self.batchNotAllowed,
+                                         v3Kind: v3Kind, v3Scope: v3Scope)
+                }
+            }
+
             // Per-client permission enforcement
             if let perms, !skipProtection {
                 var allowed = true
@@ -332,6 +354,9 @@ enum LightSigner {
                         // Malformed v3 request — surface to user, don't auto-approve.
                         allowed = false
                     }
+                case "sign_events", "nip04_decrypt_many", "nip44_decrypt_many":
+                    // Checked item by item above; only a fully allowed batch gets here.
+                    allowed = perms.allowsBatch(method, params: params, protectedKinds: SharedStorage.getProtectedKinds())
                 case "connect", "ping", "get_public_key", "describe", "switch_relays", "logout":
                     // logout ends the requesting client's OWN session (keyed by
                     // senderPubkey) — there is nothing for the user to authorize,
@@ -742,12 +767,42 @@ enum LightSigner {
             // none of which processRequest (a pure fn) has access to.
             return ("ack", nil)
 
+        case "sign_events", "nip04_decrypt_many", "nip44_decrypt_many":
+            return processBatch(method: method, params: params, privateKey: privateKey)
+
         case "describe":
-            return ("[\"connect\",\"sign_event\",\"get_public_key\",\"ping\",\"nip04_encrypt\",\"nip04_decrypt\",\"nip44_encrypt\",\"nip44_decrypt\",\"nip44v3_encrypt\",\"nip44v3_decrypt\",\"switch_relays\",\"logout\",\"describe\"]", nil)
+            return ("[\"connect\",\"sign_event\",\"get_public_key\",\"ping\",\"nip04_encrypt\",\"nip04_decrypt\",\"nip44_encrypt\",\"nip44_decrypt\",\"nip44v3_encrypt\",\"nip44v3_decrypt\",\"switch_relays\",\"logout\",\"describe\",\"sign_events\",\"nip04_decrypt_many\",\"nip44_decrypt_many\"]", nil)
 
         default:
             return (nil, "Unsupported method: \(method)")
         }
+    }
+
+    static let batchNotAllowed = "Batch not allowed: send the items one by one"
+
+    /// A batch's result: a JSON array with one `{"result": …}` or
+    /// `{"error": …}` per item, in order. Permissions were checked already.
+    static func processBatch(method: String, params: [String], privateKey: Data) -> (String?, String?) {
+        guard let single = ClientPermissions.batchMethods[method] else { return (nil, "Unsupported method: \(method)") }
+        guard ClientPermissions.batchFits(params) else {
+            return (nil, "Batch must have 1 to \(ClientPermissions.maxBatchItems) items and at most \(ClientPermissions.maxBatchBytes / 1024) KB")
+        }
+        let items: [[String: String]] = params.map { item in
+            let sub: [String]
+            if single == "sign_event" {
+                sub = [item]
+            } else {
+                guard let p = ClientPermissions.batchPair(item) else { return ["error": "Invalid item"] }
+                sub = [p.pubkey, p.payload]
+            }
+            let (r, e) = processRequest(method: single, params: sub, privateKey: privateKey)
+            if let e { return ["error": e] }
+            return ["result": r ?? ""]
+        }
+        guard let d = try? JSONSerialization.data(withJSONObject: items, options: [.withoutEscapingSlashes]) else {
+            return (nil, "Batch result could not be encoded")
+        }
+        return (String(decoding: d, as: UTF8.self), nil)
     }
 
     // MARK: - Helpers

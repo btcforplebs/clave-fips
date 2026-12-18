@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var showClearAllConnectionsAlert = false
     @State private var showForgetNodeConfirm = false
     @State private var node = FipsSignerNode.shared
+    @State private var lockedSign = LockedSign.shared
     @State private var path = NavigationPath()
     @State private var mesh = FipsMeshStore.shared
     @State private var didRunStillHook = false
@@ -283,6 +284,14 @@ struct SettingsView: View {
                 }
                 .accessibilityHint("Forgets the FIPS Node Meshign trusts")
             }
+            Toggle(isOn: $lockedSign.isEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Sign while locked").foregroundStyle(NV.silver)
+                    Text(lockedSign.state.caption).font(.caption).foregroundStyle(NV.muted)
+                }
+            }
+            .tint(NV.periwinkle)
+            .accessibilityIdentifier("settings.lockedSign")
         } header: {
             Eyebrow("FIPS Node")
         } footer: {

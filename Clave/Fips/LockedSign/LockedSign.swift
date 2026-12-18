@@ -32,11 +32,12 @@ final class LockedSign {
     private(set) var lastWake: Date?
     private(set) var signedSinceLaunch = 0
 
-    var isEnabled: Bool {
-        get { UserDefaults.standard.bool(forKey: Self.enabledKey) }
-        set {
-            UserDefaults.standard.set(newValue, forKey: Self.enabledKey)
-            if newValue { Task { await foreground() } } else { turnOff() }
+    /// The "Sign while locked" setting. Off by default.
+    var isEnabled: Bool = UserDefaults.standard.bool(forKey: LockedSign.enabledKey) {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            UserDefaults.standard.set(isEnabled, forKey: Self.enabledKey)
+            if isEnabled { Task { await foreground() } } else { turnOff() }
         }
     }
 
