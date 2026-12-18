@@ -24,6 +24,17 @@ final class LiveLine {
     private var buffer = Data()
     private var outbox: [Data] = []
     private var ready = false
+    private var connectedAt: Date?
+    private var idle: Timer?
+
+    /// A line made this recently is kept by a wake: a second wake right after
+    /// the first (two waits answered together) must not drop the first's
+    /// queued replies (Tron, #27). Older than this, the node may have dropped
+    /// it (it treats 5 s without a heartbeat as gone).
+    var freshFor: TimeInterval = 5
+    /// Background time ends after this long with no frame in or reply out
+    /// and nothing queued: the budget drains across wakes (spike T9).
+    var idleSeconds: TimeInterval = 3
 
     var onLines: ((Data) -> Void)?
     var onClosed: (() -> Void)?
@@ -48,8 +59,15 @@ final class LiveLine {
     /// On a wake: always a new connection. A line object left from before
     /// Meshign was suspended looks open but the node has dropped it, so it
     /// is closed first and nothing is written to it again.
+    /// A line opened in the last `freshFor` seconds (by an earlier wake) is
+    /// kept. Queued sends survive a reopen and go out on the new line.
     func reopen(_ reg: ParkWire.Registration) {
-        if conn != nil { close("wake: fresh line", keepBackgroundTime: true) }
+        if conn != nil, let at = connectedAt, Date().timeIntervalSince(at) < freshFor {
+            takeBackgroundTime()
+            touch()
+            return
+        }
+        if conn != nil { close("wake: fresh line", keepBackgroundTime: true, keepOutbox: true) }
         connect(reg)
     }
 
@@ -59,17 +77,12 @@ final class LiveLine {
     private func connect(_ reg: ParkWire.Registration) {
         guard let port = NWEndpoint.Port(rawValue: reg.port) else { return }
         connects += 1
-        // Not active (a wake relaunches Meshign in the background, or it is
-        // still inactive): the sign and its reply run under background time,
-        // held until iOS ends it, the line closes, or Meshign is foregrounded.
-        if background() && bg == .invalid {
-            bg = beginTask { [weak self] in
-                MainActor.assumeIsolated { self?.close("background time ended") }
-            }
-        }
+        takeBackgroundTime()
         let c = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
         conn = c
+        connectedAt = Date()
         ready = false
+        touch()
         c.stateUpdateHandler = { [weak self] st in
             Task { @MainActor in
                 guard let self, self.conn === c else { return }
@@ -89,35 +102,68 @@ final class LiveLine {
         c.start(queue: .main)
         read(c)
         hb = Timer.scheduledTimer(withTimeInterval: Self.heartbeatSeconds, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.send(ParkWire.heartbeat()) }
+            MainActor.assumeIsolated { self?.send(ParkWire.heartbeat(), activity: false) }
         }
         logger.notice("[live] open to :\(reg.port, privacy: .public)")
     }
 
-    /// Sends now, or once the line is up.
-    func send(_ line: Data) {
+    /// Sends now, or once the line is up. A heartbeat is not `activity`.
+    func send(_ line: Data, activity: Bool = true) {
         guard conn != nil else { return }
+        if activity { touch() }
         if ready { write(line) } else { outbox.append(line) }
+    }
+
+    /// Not active (a wake relaunches Meshign in the background, or it is
+    /// still inactive): the sign and its reply run under background time,
+    /// until `idleSeconds` pass with nothing to do, iOS ends it, the line
+    /// closes, or Meshign is foregrounded.
+    private func takeBackgroundTime() {
+        guard background(), bg == .invalid else { return }
+        bg = beginTask { [weak self] in
+            MainActor.assumeIsolated { self?.close("background time ended") }
+        }
+    }
+
+    /// Something happened on the line: restart the idle clock.
+    private func touch() {
+        idle?.invalidate()
+        idle = Timer.scheduledTimer(withTimeInterval: idleSeconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.idleDone() }
+        }
+    }
+
+    private func idleDone() {
+        guard bg != .invalid else { return }
+        // Not yet sent: wait for the line, unless iOS ends the time first.
+        if !outbox.isEmpty { touch(); return }
+        endTask(bg); bg = .invalid
+        logger.notice("[live] background time ended early: idle")
     }
 
     /// When the app comes to the foreground: it no longer needs the
     /// background time, and the line stays.
     func foregrounded() {
+        idle?.invalidate(); idle = nil
         if bg != .invalid { endTask(bg); bg = .invalid }
     }
 
-    /// `keepBackgroundTime`: a reopen on a wake keeps the time it runs under.
-    func close(_ why: String, keepBackgroundTime: Bool = false) {
+    /// A reopen on a wake keeps the time it runs under and what is queued.
+    func close(_ why: String, keepBackgroundTime: Bool = false, keepOutbox: Bool = false) {
         guard conn != nil || bg != .invalid else { return }
         logger.notice("[live] closed: \(why, privacy: .public)")
         hb?.invalidate(); hb = nil
         let c = conn
         conn = nil
         ready = false
-        outbox = []
+        connectedAt = nil
+        if !keepOutbox { outbox = [] }
         buffer = Data()
         c?.cancel()
-        if bg != .invalid && !keepBackgroundTime { endTask(bg); bg = .invalid }
+        if !keepBackgroundTime {
+            idle?.invalidate(); idle = nil
+            if bg != .invalid { endTask(bg); bg = .invalid }
+        }
         onClosed?()
     }
 
@@ -130,6 +176,7 @@ final class LiveLine {
             Task { @MainActor in
                 guard let self, self.conn === c else { return }
                 if let data, !data.isEmpty {
+                    self.touch()
                     self.buffer.append(data)
                     // A line with no end in sight: not the node's protocol.
                     if self.buffer.count > LockedSign.maxBodyBytes { self.close("line too long"); return }

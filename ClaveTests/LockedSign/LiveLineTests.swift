@@ -62,6 +62,7 @@ final class LiveLineTests: XCTestCase {
         line.background = { true }
         line.beginTask = { _ in begun += 1; return UIBackgroundTaskIdentifier(rawValue: 4242) }
         line.endTask = { _ in }
+        line.freshFor = 0  // the old line is stale (Meshign slept for minutes)
 
         line.open(reg)
         await wait("first line connects") { node.connections == 1 }
@@ -77,6 +78,47 @@ final class LiveLineTests: XCTestCase {
         XCTAssertEqual(line.connects, 2)
         XCTAssertTrue(line.holdsBackgroundTime, "the sign and its reply run under background time")
         XCTAssertEqual(begun, 1, "one background task, not one per reopen")
+        line.close("test end")
+        node.listener.cancel()
+    }
+
+    /// Tron #27: two wakes close together. A reply queued before the new line
+    /// is ready survives a second reopen and goes out on the final line.
+    func testAReplyQueuedBeforeReadySurvivesASecondReopen() async throws {
+        for fresh: TimeInterval in [0, 5] {
+            let node = try FakeNode()
+            try await node.start()
+            let reg = ParkWire.Registration(port: node.port, token: "t0k")
+            let line = LiveLine()
+            line.background = { false }
+            line.freshFor = fresh
+            line.reopen(reg)                  // wake 1
+            line.send(ParkWire.done("w1"))    // before .ready: queued
+            line.reopen(reg)                  // wake 2, right after
+            let final = fresh == 0 ? 2 : 1
+            await wait("connections (fresh \(fresh))") { node.connections == final }
+            await wait("wake 1's reply arrives on the final line (fresh \(fresh))") { node.text(final - 1).contains("\"w1\"") }
+            XCTAssertEqual(node.connections, final, fresh == 0 ? "a stale line is replaced" : "a line just made by a wake is kept")
+            line.close("test end")
+            node.listener.cancel()
+        }
+    }
+
+    /// Spike T9: background time ends once nothing happens for `idleSeconds`,
+    /// not when iOS takes it back.
+    func testBackgroundTimeEndsWhenIdle() async throws {
+        let node = try FakeNode()
+        try await node.start()
+        let line = LiveLine()
+        var ended = 0
+        line.background = { true }
+        line.beginTask = { _ in UIBackgroundTaskIdentifier(rawValue: 7) }
+        line.endTask = { _ in ended += 1 }
+        line.idleSeconds = 0.3
+        line.reopen(ParkWire.Registration(port: node.port, token: "t0k"))
+        XCTAssertTrue(line.holdsBackgroundTime)
+        await wait("ended after idle") { ended == 1 && !line.holdsBackgroundTime }
+        await wait("the line itself stays open") { line.isOpen && node.connections == 1 }
         line.close("test end")
         node.listener.cancel()
     }
