@@ -9,10 +9,16 @@ NIP-01 text, whose NIP-46 requests are NIP-44 ciphertext.
 
 ## Register (bridge, UDP 127.0.0.1:4240, v2 JSON)
 
-    -> {"v":2,"op":"park.register","api":1,"app":"meshign","port":4846}
+    -> {"v":2,"op":"park.register","api":1,"app":"meshign","port":4846[,"token":"<secret>"]}
     <- {"op":"park.register","port":<tcp>,"token":"<secret>"}
     <- {"error":"unknown_op"} | {"error":"api_level"}   (older node: unsupported)
     <- {"op":"park.register","error":"<why>"}            (refused)
+
+The node gives the token only to the first register of its run; a later
+register must carry it (a renew, same port and token) or is refused with
+`permission_denied`, so another local app can't ask for it. Meshign sends the
+token it saved; after a node restart the node ignores it and starts afresh.
+The full node contract is fips-apple `docs/BRIDGE_CONTRACT.md` § `park.*`.
 
 From then on the node holds mesh streams to port 4846 for Meshign instead of
 connecting them to a socket.

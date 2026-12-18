@@ -36,8 +36,13 @@ nonisolated enum ParkWire {
 
     static let signerPort: UInt16 = 4846
 
-    static func registerRequest(app: String, port: UInt16 = signerPort) -> Data {
-        line(["v": 2, "op": "park.register", "api": 1, "app": app, "port": Int(port)])
+    /// `token`: the one this node gave Meshign before. The node hands its
+    /// token out only to the first register of a run; a later one must
+    /// carry it (a renew) or is refused, so no other app can ask for it.
+    static func registerRequest(app: String, port: UInt16 = signerPort, token: String? = nil) -> Data {
+        var o: [String: Any] = ["v": 2, "op": "park.register", "api": 1, "app": app, "port": Int(port)]
+        if let token, !token.isEmpty { o["token"] = token }
+        return line(o)
     }
 
     static func parseRegister(_ d: Data) -> RegisterReply? {
