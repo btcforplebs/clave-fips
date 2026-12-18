@@ -6,11 +6,10 @@ Meshign holds your Nostr secret key (nsec). A security issue here is especially 
 
 **Don't open a public GitHub issue for security problems.**
 
-Contact the Meshign maintainer privately:
+Report it privately, either way:
 
-- **Nostr DM** (NIP-17 preferred): `<MESHIGN SECURITY NPUB: to be filled in by the maintainer>`
-
-<!-- TODO(Logen): add the Meshign security contact above. This file used to list Clave upstream's npub and email; those reach Clave's maintainer, not Meshign's, so they were removed. GitHub private vulnerability reporting is off on this repo (checked 2026-12-18); turning it on would give a second private channel. -->
+1. **GitHub** (preferred): open the [Security tab](https://github.com/btcforplebs/meshign/security) and click **Report a vulnerability**. Only you and the maintainer can see the report.
+2. **Nostr DM** to Logen, Meshign's maintainer (NIP-17 preferred): `npub1vxlhjzeqjjhmqdy4e8sndt8kzklqlnxzew2mtt8mtakvalsckp3qa0gnvx`
 
 Please include:
 
