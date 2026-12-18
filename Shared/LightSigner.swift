@@ -476,15 +476,17 @@ enum LightSigner {
         } else if FipsResponseRoute.isDoor(responseRelayUrl) {
             // Came in over FIPS: answer on the same door, never a relay.
             accepted = await FipsResponseRoute.deliver(eventDict)
-        } else {
-            // Bunker/NSE path: publish to the relay the request came in on
-            // (origin relay from push payload), falling back to the primary
-            // relay for handshake paths that don't have an origin yet.
-            let relayUrlString = responseRelayUrl ?? SharedConstants.relayURL
+        } else if let relayUrlString = originRelayURL(responseRelayUrl) {
+            // Relay build only: answer on the relay the request came in on.
             let relay = LightRelay(url: relayUrlString)
             try await relay.connect(timeout: 5.0)
             accepted = (try? await relay.publishEvent(event: eventDict)) ?? false
             relay.disconnect()
+        } else {
+            // No door and no origin relay: there is nowhere to answer, and
+            // there is no default relay to fall back on.
+            logger.notice("[LightSigner] response not sent: no FIPS door and no origin relay")
+            accepted = false
         }
 
         let status: String
@@ -729,7 +731,7 @@ enum LightSigner {
             // NIP-46 session teardown (nips#2373, Amber #460). Returning the
             // ack string here is all processRequest does — the actual session
             // removal happens in handleRequest after this ack is published,
-            // because teardown needs signer/sender pubkeys + storage + proxy,
+            // because teardown needs signer/sender pubkeys + storage,
             // none of which processRequest (a pure fn) has access to.
             return ("ack", nil)
 
@@ -756,55 +758,18 @@ enum LightSigner {
         eventCreatedAt < pairingConnectedAt - skewTolerance
     }
 
+    /// The relay a non-door response may go to: the request's own origin
+    /// relay, never a default one. Always nil in the FIPS-only signer, so a
+    /// response that did not come in on the door (for example a rejection
+    /// for a stored request) is dropped rather than sent to a relay. Pure,
+    /// for tests.
+    static func originRelayURL(_ responseRelayUrl: String?,
+                               fipsOnly: Bool = FipsOnly.enabled) -> String? {
+        guard !fipsOnly, let url = responseRelayUrl, !url.isEmpty else { return nil }
+        return url
+    }
+
     // MARK: - Logout teardown
-
-    /// POST /unpair-client (NIP-98 signed). Pure attempt — returns success,
-    /// does NOT touch the retry queue (the caller owns that). 6s timeout so an
-    /// NSE-context await can't approach the 30s extension budget.
-    static func sendProxyUnpair(clientPubkey: String, signer: String) async -> Bool {
-        if FipsOnly.enabled { return false }  // no push proxy in the FIPS-only signer
-        guard !signer.isEmpty, let nsec = SharedKeychain.loadNsec(for: signer) else { return false }
-        let privateKey: Data
-        do { privateKey = try Bech32.decodeNsec(nsec) } catch { return false }
-        let proxyURL = SharedConstants.sharedDefaults.string(forKey: SharedConstants.proxyURLKey)
-            ?? SharedConstants.defaultProxyURL
-        let unpairURL = "\(proxyURL)/unpair-client"
-        guard let url = URL(string: unpairURL) else { return false }
-        let bodyDict: [String: Any] = ["client_pubkey": clientPubkey]
-        guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyDict) else { return false }
-        let bodyHash = SHA256.hash(data: bodyData).map { String(format: "%02x", $0) }.joined()
-        let authHeader: String
-        do {
-            authHeader = try LightEvent.signNip98(privateKey: privateKey, url: unpairURL,
-                                                  method: "POST", bodySha256Hex: bodyHash)
-        } catch { return false }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 6
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(authHeader, forHTTPHeaderField: "X-Clave-Auth")
-        request.httpBody = bodyData
-        do {
-            let (_, response) = try await URLSession.shared.data(for: request)
-            return (response as? HTTPURLResponse)?.statusCode == 200
-        } catch { return false }
-    }
-
-    /// Queue the unpair op FIRST (guarantees recovery if we're killed mid-POST
-    /// or the POST fails), attempt the POST, and clear the queued op only on a
-    /// 200. Shared by AppState's foreground unpair and the NSE logout teardown.
-    static func unpairClientAndQueue(clientPubkey: String, signer: String) async {
-        let op = PairOp(id: UUID().uuidString, kind: .unpair, clientPubkey: clientPubkey,
-                        relayUrls: nil, createdAt: Date().timeIntervalSince1970,
-                        failCount: 0, signerPubkeyHex: signer)
-        SharedStorage.enqueuePendingPairOp(op)
-        if await sendProxyUnpair(clientPubkey: clientPubkey, signer: signer) {
-            SharedStorage.removePendingPairOp(id: op.id)
-            logger.notice("[LightSigner] proxy unpair ok client=\(clientPubkey.prefix(8), privacy: .public)")
-        } else {
-            logger.notice("[LightSigner] proxy unpair deferred to queue client=\(clientPubkey.prefix(8), privacy: .public)")
-        }
-    }
 
     /// Tear down a client's session on logout. Idempotent + race-reducing (the
     /// had-guard skips a duplicate teardown if a racing process — NSE + the
@@ -818,7 +783,6 @@ enum LightSigner {
             return
         }
         SharedStorage.removeClientPermissions(signer: signerPubkey, client: senderPubkey)
-        await unpairClientAndQueue(clientPubkey: senderPubkey, signer: signerPubkey)
     }
 
     private static func extractEventKind(method: String, params: [String]) -> Int? {
@@ -951,7 +915,7 @@ enum LightSigner {
                 ))
                 SharedStorage.setClientRelayUrls(
                     pubkey: senderPubkey,
-                    relayUrls: FipsOnly.enabled ? [] : [SharedConstants.relayURL],
+                    relayUrls: [],
                     signer: signerPubkey
                 )
             }
@@ -1045,12 +1009,13 @@ enum LightSigner {
             _ = await publishResponseToRelays(responseRelays, event: eventDict)
         } else if FipsResponseRoute.isDoor(responseRelayUrl) {
             _ = await FipsResponseRoute.deliver(eventDict)
-        } else {
-            let relayUrlString = responseRelayUrl ?? SharedConstants.relayURL
+        } else if let relayUrlString = originRelayURL(responseRelayUrl) {
             let relay = LightRelay(url: relayUrlString)
             try await relay.connect(timeout: 5.0)
             _ = try? await relay.publishEvent(event: eventDict)
             relay.disconnect()
+        } else {
+            logger.notice("[LightSigner] error response not sent: no FIPS door and no origin relay")
         }
     }
 
