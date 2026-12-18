@@ -268,18 +268,7 @@ extension AppState {
                     SharedStorage.logActivity(entry)
                     activityLogged = true
 
-                    // Tell the proxy about this pair so it opens secondary subs
-                    // on the URI relays. Best-effort — failures queue for retry
-                    // via SharedStorage.pendingPairOps.
-                    if success {
-                        pairClientWithProxy(
-                            clientPubkey: parsedURI.clientPubkey,
-                            relayUrls: parsedURI.relays,
-                            signer: signerPubkey
-                        )
-                    } else {
-                        throw ClaveError.noRelay
-                    }
+                    if !success { throw ClaveError.noRelay }
                 }
             }
 

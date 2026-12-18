@@ -87,7 +87,6 @@ extension AppState {
         // FIPS-only: profiles come from relays, so they are never fetched.
         if FipsOnly.enabled { return }
         let relays = [
-            "wss://relay.powr.build",
             "wss://relay.damus.io",
             "wss://nos.lol",
             "wss://relay.primal.net",

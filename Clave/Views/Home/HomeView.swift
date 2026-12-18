@@ -180,7 +180,6 @@ struct HomeView: View {
                 Button("Unpair", role: .destructive) {
                     if let client = clientToUnpair {
                         withAnimation {
-                            appState.unpairClientWithProxy(clientPubkey: client.pubkey)
                             // Task 4: scoped variant — removes only this
                             // (signer, client) pair, never another account's
                             // row for the same client. Phase 1 = single
@@ -222,7 +221,7 @@ struct HomeView: View {
 
     private var meshPeersValue: String {
         let s = mesh.status
-        guard s.reachability == .running else { return "–" }
+        guard s.reachability == .running, s.peerFeed else { return "–" }
         return "\(s.linkedCount)/\(s.peers.count)"
     }
 

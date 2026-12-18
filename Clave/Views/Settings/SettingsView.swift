@@ -301,6 +301,7 @@ struct SettingsView: View {
         switch s.reachability {
         case .running:
             let fastest = s.sortedPeers.first?.srttMs.map { " · best \($0) ms" } ?? ""
+            guard s.peerFeed else { return "Node running" }
             return "\(s.linkedCount) of \(s.peers.count) peers linked\(fastest)"
         case .stopped: return "Turn it on in FIPS Node to sign"
         case .unreachable: return "Install FIPS Node and turn it on"
