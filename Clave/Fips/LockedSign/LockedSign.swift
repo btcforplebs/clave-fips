@@ -298,8 +298,9 @@ final class URLSessionWakeSlots: NSObject, WakeSlots, URLSessionDownloadDelegate
     }
 
     nonisolated func urlSession(_ s: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        // Over the cap: dropped unread (the node re-sends what got no `done`).
-        let size = (try? location.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        // Over the cap, or a size it can't read: dropped unread (the node
+        // re-sends what got no `done`).
+        let size = (try? location.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? .max
         let body = size <= LockedSign.maxBodyBytes ? ((try? Data(contentsOf: location)) ?? Data()) : Data()
         Task { @MainActor [weak self] in self?.owner?.woke(body: body) }
     }
