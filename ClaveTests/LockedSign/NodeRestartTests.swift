@@ -20,6 +20,8 @@ final class NodeRestartTests: XCTestCase {
         private(set) var token = ""
         private(set) var registers = 0
         private var gen = 0
+        /// Between going down and coming back: `park.register` gets no answer.
+        private(set) var down = false
 
         func start() async throws {
             let l = try NWListener(using: .tcp, on: .any)
@@ -36,24 +38,26 @@ final class NodeRestartTests: XCTestCase {
             }
         }
 
-        /// The node's answer to `park.register`.
-        func register() -> ParkWire.Registration {
+        /// The node's answer to `park.register` (none while it is down).
+        func register() -> ParkWire.Registration? {
             lock.withLock {
                 registers += 1
-                return ParkWire.Registration(port: port, token: token)
+                return down ? nil : ParkWire.Registration(port: port, token: token)
             }
         }
 
         /// A tunnel restart: every wait closed (the app reads an empty body),
         /// the app port gone, a new port and token.
-        func restart() async throws {
+        func restart(downFor: TimeInterval = 0) async throws {
             let (old, waits): (NWListener?, [NWConnection]) = lock.withLock {
-                defer { held = [] }
+                defer { held = []; down = true }
                 return (listener, held.map(\.conn))
             }
             waits.forEach { $0.cancel() }
             old?.cancel()
+            if downFor > 0 { try await Task.sleep(nanoseconds: UInt64(downFor * 1_000_000_000)) }
             try await start()
+            lock.withLock { down = false }
         }
 
         /// Held waits with the current token.
@@ -154,15 +158,31 @@ final class NodeRestartTests: XCTestCase {
     }
 
     func testAfterANodeRestartTheNextRequestStillWakes() async throws {
+        try await restartAndRequest(downFor: 0)
+    }
+
+    /// 12 mini, 12-18 (#29 on the device): the waits close the moment the
+    /// node goes down, and it was back only 16 s later, so the one register
+    /// asked at once got no answer and Meshign gave up. It must keep asking
+    /// (holding background time) until the node is back.
+    func testANodeThatTakesAWhileToComeBackIsStillFound() async throws {
+        try await restartAndRequest(downFor: 1.0)
+    }
+
+    private func restartAndRequest(downFor: TimeInterval) async throws {
         let node = FakeParkNode()
         try await node.start()
         let slots = LoopbackSlots(count: 3)
         var wakes: [(ParkWire.Registration, [ParkWire.In])] = []
+        let recovery = ParkRecovery { node.register() }
+        recovery.retryAfter = 0.2
         let waker = ParkWaker(
             pool: WakePool(slots: slots),
-            recovery: ParkRecovery { node.register() },
+            recovery: recovery,
             foreground: { false },
             onWake: { reg, items in wakes.append((reg, items)) })
+        var held = 0, released = 0
+        waker.holdTime = { held += 1; return { released += 1 } }
         slots.waker = waker
         slots.url = { [weak waker] i in waker?.registration.map { ParkWire.waitURL($0, slot: i) } }
 
@@ -171,12 +191,14 @@ final class NodeRestartTests: XCTestCase {
         waker.pool.restart()
         await wait("all three waits parked") { node.parked == 3 }
 
-        try await node.restart()
+        try await node.restart(downFor: downFor)
 
         // The empty waits make Meshign register again, once, and park every
         // slot with the new token, in the background.
         await wait("parked again on the restarted node") { node.parked == 3 }
-        XCTAssertEqual(node.registers, 2, "five empty waits register once")
+        XCTAssertEqual(recovery.runs, 1, "three empty waits make one recovery")
+        XCTAssertGreaterThanOrEqual(held, 1, "background time held while it registers again")
+        XCTAssertEqual(held, released)
         XCTAssertEqual(waker.registration?.token, node.token)
         XCTAssertEqual(wakes.first?.0.port, node.port, "a live line on the new port")
 
