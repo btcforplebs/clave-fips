@@ -11,7 +11,8 @@ struct SettingsView: View {
     @State private var versionTapTimes: [Date] = []
     @State private var showCopyLogsConfirmation = false
     @State private var showClearAllConnectionsAlert = false
-    @State private var showReshowExplainerConfirmation = false
+    @State private var showForgetNodeConfirm = false
+    @State private var node = FipsSignerNode.shared
     @State private var path = NavigationPath()
     @State private var mesh = FipsMeshStore.shared
     @State private var didRunStillHook = false
@@ -274,10 +275,28 @@ struct SettingsView: View {
                 }
             }
             .accessibilityHint("Opens the Mesh tab")
+            if FipsNodePin.pinned != nil || node.state == .failed(FipsNodeBridge.notYours) {
+                Button(role: .destructive) {
+                    showForgetNodeConfirm = true
+                } label: {
+                    Label("Trust a new FIPS Node", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .accessibilityHint("Forgets the FIPS Node Meshign trusts")
+            }
         } header: {
             Eyebrow("FIPS Node")
         } footer: {
-            Text("Meshign signs through the FIPS Node app's mesh.")
+            Text(node.state == .failed(FipsNodeBridge.notYours)
+                 ? "Another FIPS Node key answered. If you reset or reinstalled FIPS Node, trust the new one."
+                 : "Meshign signs through the FIPS Node app's mesh.")
+        }
+        .alert("Trust a new FIPS Node?", isPresented: $showForgetNodeConfirm) {
+            Button("Forget and trust next", role: .destructive) {
+                Task { await node.forgetPinnedNode() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Meshign forgets the FIPS Node it trusts and trusts the next one that answers on this phone. Do this only after you reset or reinstalled FIPS Node, with FIPS Node turned on. Paired apps keep their pairing but need the new link.")
         }
     }
 
@@ -490,7 +509,11 @@ struct SettingsView: View {
                     let entries = LogExporter.fetchRecentLogs(since: Date().addingTimeInterval(-3600))
                     let logs = LogExporter.format(entries: entries)
                     await MainActor.run {
-                        UIPasteboard.general.string = logs.isEmpty ? "(no logs in the last hour)" : logs
+                        // This phone only, gone in 2 minutes: logs never
+                        // reach Universal Clipboard (audit round 2, N5).
+                        UIPasteboard.general.setItems(
+                            [["public.utf8-plain-text": logs.isEmpty ? "(no logs in the last hour)" : logs]],
+                            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                         showCopyLogsConfirmation = true
                     }
@@ -499,7 +522,7 @@ struct SettingsView: View {
                 Label("Copy Recent Logs (last hour)", systemImage: "doc.on.clipboard")
             }
 
-            Text("Captures Meshign main-app logs only. NSE (signing) runs in a separate process and is not included — use Xcode Console for NSE logs.")
+            Text("Captures Meshign app logs only. Signing runs in the FIPS Node tunnel, a separate process; use Console.app for its logs. Paste on this phone within 2 minutes.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
@@ -509,18 +532,6 @@ struct SettingsView: View {
                 Label("Multi-Account", systemImage: "person.2.circle")
             }
 
-            Button {
-                SharedStorage.setNeedsV3ExplainerCard()
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                showReshowExplainerConfirmation = true
-            } label: {
-                Label("Re-show v3 explainer card", systemImage: "lock.shield")
-            }
-
-            Text("Sets the one-time card flag back to true. The card fires on next MainTabView appear — return to Home tab (cmd-shift-h on simulator) or relaunch to trigger.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
             Button(role: .destructive) {
                 devSettings.developerMenuUnlocked = false
                 versionTapTimes = []
@@ -528,13 +539,10 @@ struct SettingsView: View {
                 Label("Lock Developer Menu", systemImage: "lock")
             }
         }
-        .alert("Logs copied to clipboard", isPresented: $showCopyLogsConfirmation) {
-            Button("OK", role: .cancel) {}
-        }
-        .alert("v3 explainer card flag set", isPresented: $showReshowExplainerConfirmation) {
+        .alert("Logs copied", isPresented: $showCopyLogsConfirmation) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("The card fires on next MainTabView appear. Switch to Home tab or relaunch to trigger it.")
+            Text("On this phone only, for 2 minutes.")
         }
     }
 }

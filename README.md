@@ -112,7 +112,6 @@ The FIPS Node app, the FIPS mesh itself and iOS are out of scope here. Tell us a
 | `Packages/ClaveSignerKit` | The part the FIPS Node tunnel runs: `ClaveSignerHost`, the NIP-46 door (`FipsBunkerDoor`) and dispatch. `Sources/ClaveSignerKit/Shared/` links to `Shared/`, so the tunnel signs with the same code the app tests. |
 | `Shared/` | Signing code shared by the app and the tunnel: `LightSigner` (NIP-46), `LightCrypto` and `NIP44v3*` (encryption), `ClientPermissions`, `SharedKV` (signer state in the Keychain), `FipsOutbox` |
 | `ClaveNSE/` | Clave's notification extension. It isn't used for FIPS signing. |
-| `relay-proxy/` | Clave's push proxy. Meshign doesn't use it. |
 | `docs/FIPS_SIGNER.md` | How the signer runs inside the tunnel, the keys, the link and approvals |
 
 The code keeps Clave's target, module and package names (`Clave`, `ClaveNSE`, `ClaveSignerKit`) so that changes can still be compared with and merged from upstream. Only the name users see is Meshign.

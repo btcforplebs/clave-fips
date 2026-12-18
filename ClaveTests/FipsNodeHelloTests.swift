@@ -50,4 +50,16 @@ final class FipsNodeHelloTests: XCTestCase {
         XCTAssertNil(FipsNodeBridge.unhex("00", bytes: 2))
         XCTAssertEqual(FipsNodeBridge.unhex("0a", bytes: 1), Data([10]))
     }
+
+    /// Audit round 2, S7: Settings can forget the pin, and the next signed
+    /// hello (a reset FIPS Node's new key) is then trusted.
+    func testForgettingThePinTrustsTheNextNode() {
+        let saved = FipsNodePin.pinned
+        defer { FipsNodePin.pinned = saved }
+        FipsNodePin.pinned = node
+        XCTAssertEqual(FipsNodeBridge.check(reply(node: copycat, sig: copycatSig), nc: nc, app: app, pinned: FipsNodePin.pinned), .notYours)
+        FipsNodePin.forget()
+        XCTAssertNil(FipsNodePin.pinned)
+        XCTAssertEqual(FipsNodeBridge.check(reply(node: copycat, sig: copycatSig), nc: nc, app: app, pinned: FipsNodePin.pinned), .node(copycat))
+    }
 }
