@@ -23,6 +23,7 @@ final class FakeSlots: WakeSlots, @unchecked Sendable {
     }
 
     func park(_ i: Int) { lock.withLock { parked[i] = true; parkCalls.append(i) } }
+    func cancelAll() { lock.withLock { parked = parked.map { _ in false } } }
 }
 
 @MainActor
