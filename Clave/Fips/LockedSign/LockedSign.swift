@@ -44,9 +44,20 @@ final class LockedSign {
         }
     }
 
-    @ObservationIgnored private var registration: ParkWire.Registration?
+    @ObservationIgnored private var registration: ParkWire.Registration? {
+        didSet { waker.registration = registration }
+    }
     @ObservationIgnored private lazy var slots = URLSessionWakeSlots(owner: self)
     @ObservationIgnored private lazy var pool = WakePool(slots: slots)
+    @ObservationIgnored private lazy var waker: ParkWaker = {
+        let w = ParkWaker(
+            pool: pool,
+            recovery: ParkRecovery { [weak self] in await self?.register() },
+            foreground: { UIApplication.shared.applicationState != .background },
+            onWake: { [weak self] reg, items in self?.handleWake(reg, items) })
+        w.onParked = { [weak self] n in self?.state = .ready(parked: n) }
+        return w
+    }()
     @ObservationIgnored private let line = LiveLine()
     @ObservationIgnored private var ledger = FrameLedger()
     @ObservationIgnored private var links: [String: ParkedLink] = [:]
@@ -62,6 +73,7 @@ final class LockedSign {
     /// On launch and each time Meshign comes to the foreground.
     func foreground() async {
         useDoor()
+        let previous = registration ?? Self.savedRegistration
         guard let reg = await register() else {
             // The setting is off: the caption stays "Off.", not "not supported".
             if !isEnabled { state = .off }
@@ -70,8 +82,14 @@ final class LockedSign {
         line.open(reg)
         line.foregrounded()
         guard isEnabled else { state = .off; return }
-        pool.refill(foreground: true) { [weak self] have, added in
-            self?.state = .ready(parked: have + added)
+        // A node restart while Meshign was away left every parked download
+        // on a dead port or token: park them all again.
+        if reg != previous {
+            pool.restart { [weak self] n in self?.state = .ready(parked: n) }
+        } else {
+            pool.refill(foreground: true) { [weak self] have, added in
+                self?.state = .ready(parked: have + added)
+            }
         }
     }
 
@@ -86,30 +104,34 @@ final class LockedSign {
         handlers.removeValue(forKey: identifier)?()
     }
 
-    /// A parked download came back with the node's queue.
-    func woke(body: Data) {
+    /// A parked download came back: the node's queue, or nothing (the node
+    /// restarted or refused it: ParkWaker registers again).
+    func woke(body: Data, status: Int) async {
         guard isEnabled, let reg = registration ?? Self.savedRegistration else {
             logger.notice("[wake] answered download, but locked signing is off")
             return
         }
-        registration = reg
-        lastWake = Date()
+        if registration == nil { registration = reg }
         useDoor()
+        await waker.woke(body: body, status: status)
+    }
+
+    func downloadFailed() async {
+        guard isEnabled, let reg = registration ?? Self.savedRegistration else { return }
+        if registration == nil { registration = reg }
+        useDoor()
+        await waker.failed()
+    }
+
+    private func handleWake(_ reg: ParkWire.Registration, _ items: [ParkWire.In]) {
+        if !items.isEmpty { lastWake = Date() }
         // A FRESH live line first, never the old one: what comes next
         // arrives on it, not as a wake. The old one died while Meshign was
         // suspended (the node drops a line with no heartbeat for 5 s), so
         // replies written to it were lost (G3, 12 mini, 12-18). Reopening also
         // takes the background time the sign and its reply run under.
         line.reopen(reg)
-        take(ParkWire.parse(body))
-        pool.refill(foreground: UIApplication.shared.applicationState != .background) { [weak self] have, added in
-            self?.state = .ready(parked: have + added)
-        }
-    }
-
-    func downloadFailed() {
-        guard isEnabled, registration != nil else { return }
-        pool.refill(foreground: UIApplication.shared.applicationState != .background)
+        take(items)
     }
 
     // MARK: - Frames
@@ -308,12 +330,13 @@ final class URLSessionWakeSlots: NSObject, WakeSlots, URLSessionDownloadDelegate
         // re-sends what got no `done`).
         let size = (try? location.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? .max
         let body = size <= LockedSign.maxBodyBytes ? ((try? Data(contentsOf: location)) ?? Data()) : Data()
-        Task { @MainActor [weak self] in self?.owner?.woke(body: body) }
+        let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
+        Task { @MainActor [weak self] in await self?.owner?.woke(body: body, status: status) }
     }
 
     nonisolated func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, (error as NSError).code != NSURLErrorCancelled else { return }
-        Task { @MainActor [weak self] in self?.owner?.downloadFailed() }
+        Task { @MainActor [weak self] in await self?.owner?.downloadFailed() }
     }
 
     nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession s: URLSession) {

@@ -139,4 +139,21 @@ final class LiveLineTests: XCTestCase {
         line.close("test end")
         node.listener.cancel()
     }
+
+    /// After a node restart the registration is new: a reopen goes to the
+    /// new port at once, even while the old line is "fresh".
+    func testAReopenOnANewRegistrationLeavesTheFreshOldLine() async throws {
+        let old = try FakeNode(), new = try FakeNode()
+        try await old.start(); try await new.start()
+        let line = LiveLine()
+        line.background = { false }
+        line.freshFor = 60
+        line.reopen(ParkWire.Registration(port: old.port, token: "a"))
+        await wait("old line up") { old.connections == 1 }
+        line.reopen(ParkWire.Registration(port: new.port, token: "b"))
+        await wait("new line up") { new.connections == 1 }
+        await wait("hello with the new token") { new.text(0).contains("\"token\":\"b\"") }
+        line.close("test end")
+        old.listener.cancel(); new.listener.cancel()
+    }
 }

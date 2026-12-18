@@ -17,6 +17,8 @@ nonisolated protocol WakeSlots: AnyObject, Sendable {
     func isParked(_ i: Int, _ done: @escaping @Sendable (Bool) -> Void)
     /// Starts slot `i`'s download.
     func park(_ i: Int)
+    /// Cancels every slot's download.
+    func cancelAll()
 }
 
 @MainActor
@@ -37,6 +39,15 @@ final class WakePool {
         let have = parked.count - empty.count
         if !foreground && have >= low { return [] }
         return empty
+    }
+
+    /// After a node restart every parked download points at a dead port or
+    /// token: cancel them all and park every slot again, in the background
+    /// too (a background-made task starts late, but a stale one never works).
+    func restart(done: ((Int) -> Void)? = nil) {
+        slots.cancelAll()
+        for i in 0..<slots.count { slots.park(i) }
+        done?(slots.count)
     }
 
     /// Asks every slot, then fills per `plan`. `done(have, added)`.

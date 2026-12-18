@@ -25,6 +25,7 @@ final class LiveLine {
     private var outbox: [Data] = []
     private var ready = false
     private var connectedAt: Date?
+    private var current: ParkWire.Registration?
     private var idle: Timer?
 
     /// A line made this recently is kept by a wake: a second wake right after
@@ -62,7 +63,9 @@ final class LiveLine {
     /// A line opened in the last `freshFor` seconds (by an earlier wake) is
     /// kept. Queued sends survive a reopen and go out on the new line.
     func reopen(_ reg: ParkWire.Registration) {
-        if conn != nil, let at = connectedAt, Date().timeIntervalSince(at) < freshFor {
+        // Kept only if it is to the same registration: after a node restart
+        // the port and token are new, and the old line goes nowhere.
+        if conn != nil, current == reg, let at = connectedAt, Date().timeIntervalSince(at) < freshFor {
             takeBackgroundTime()
             touch()
             return
@@ -77,6 +80,7 @@ final class LiveLine {
     private func connect(_ reg: ParkWire.Registration) {
         guard let port = NWEndpoint.Port(rawValue: reg.port) else { return }
         connects += 1
+        current = reg
         takeBackgroundTime()
         let c = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
         conn = c
