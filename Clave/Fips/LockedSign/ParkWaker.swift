@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import os.log
 
 private let logger = Logger(subsystem: "dev.nostr.clave", category: "locked-sign")
@@ -27,6 +28,16 @@ final class ParkWaker {
     /// the registration to open the live line on.
     var onWake: (ParkWire.Registration, [ParkWire.In]) -> Void
     var onParked: ((Int) -> Void)?
+    /// Holds background time while it registers again (the node may take
+    /// seconds to come back); returns the call that ends it. A seam for tests.
+    var holdTime: () -> (() -> Void) = {
+        guard UIApplication.shared.applicationState != .active else { return {} }
+        var id: UIBackgroundTaskIdentifier = .invalid
+        id = UIApplication.shared.beginBackgroundTask(withName: "meshign-park-recover") {
+            UIApplication.shared.endBackgroundTask(id); id = .invalid
+        }
+        return { if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid } }
+    }
 
     init(pool: WakePool, recovery: ParkRecovery, foreground: @escaping () -> Bool,
          onWake: @escaping (ParkWire.Registration, [ParkWire.In]) -> Void) {
@@ -54,6 +65,8 @@ final class ParkWaker {
     }
 
     private func recover() async {
+        let release = holdTime()
+        defer { release() }
         guard let r = await recovery.run(current: registration) else { return }
         registration = r.reg
         // A fresh line on the (maybe new) port: it takes the background time
@@ -74,9 +87,21 @@ final class ParkWaker {
 
 /// Registers again after a suspected node restart, at most once per `minGap`
 /// and never two at a time: five waits closed together register once.
+///
+/// The waits close the moment the node goes down, before it is back: on the
+/// 12 mini (12-18) the one register asked at once got no answer and the node
+/// was up 16 s later. So a run keeps asking every `retryAfter` s, up to
+/// `tries` times (about 30 s, the background time a wake gets).
 @MainActor
 final class ParkRecovery {
     static let minGap: TimeInterval = 10
+    static let tries = 10
+    static let retryAfter: TimeInterval = 2
+
+    var tries = ParkRecovery.tries
+    var retryAfter = ParkRecovery.retryAfter
+    /// Registers attempted, for tests.
+    private(set) var attempts = 0
 
     private let register: () async -> ParkWire.Registration?
     private let now: () -> Date
@@ -92,7 +117,7 @@ final class ParkRecovery {
 
     /// The new registration, and whether it differs from `current` (the
     /// node restarted). Nil if one ran in the last `minGap` s, one is
-    /// running, or the node did not answer.
+    /// running, or the node did not answer any of `tries` asks.
     func run(current: ParkWire.Registration?) async -> (reg: ParkWire.Registration, changed: Bool)? {
         let t = now()
         guard !running else { return nil }
@@ -101,7 +126,11 @@ final class ParkRecovery {
         last = t
         runs += 1
         defer { running = false }
-        guard let r = await register() else { return nil }
-        return (r, r != current)
+        for i in 0..<max(1, tries) {
+            if i > 0 { try? await Task.sleep(nanoseconds: UInt64(retryAfter * 1_000_000_000)) }
+            attempts += 1
+            if let r = await register() { return (r, r != current) }
+        }
+        return nil
     }
 }
