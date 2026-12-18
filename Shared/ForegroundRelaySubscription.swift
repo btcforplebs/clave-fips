@@ -503,6 +503,9 @@ private actor RelayConnection {
     init(url: String) { self.url = url }
 
     func connect() async throws {
+        // FIPS-only signer: this socket never goes through LightRelay, so it
+        // needs its own refusal. No relay is dialed, whoever starts the loop.
+        if FipsOnly.enabled { throw RelayConnectionError.invalidURL(url) }
         guard let urlObj = URL(string: url) else {
             throw RelayConnectionError.invalidURL(url)
         }

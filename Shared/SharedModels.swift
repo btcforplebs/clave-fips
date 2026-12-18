@@ -116,15 +116,14 @@ struct PendingRequest: Codable, Identifiable, Hashable {
     let eventKind: Int?
     let clientPubkey: String
     let timestamp: Double
-    /// Relay URL the request was received on. Threaded back into
-    /// LightSigner.handleRequest at approval-time so the response publishes
-    /// to the same relay the client is actually subscribed on — not the
-    /// powr.build fallback.
+    /// Where the request came in: the FIPS door URL, or (relay build only)
+    /// the relay it arrived on. Threaded back into LightSigner.handleRequest
+    /// at approval time so the response goes back the same way.
     ///
     /// Optional for backward compatibility — Codable decodes missing keys on
     /// Optional properties as nil without throwing, so pre-build-22 rows in
-    /// UserDefaults decode cleanly and fall back to SharedConstants.relayURL
-    /// at publish time.
+    /// UserDefaults decode cleanly. A nil here has no default relay to fall
+    /// back on: the response is not sent (LightSigner.originRelayURL).
     let responseRelayUrl: String?
     /// Pubkey of the signer that should handle this request. Empty string for
     /// unmigrated legacy rows; populated for new rows enqueued by NSE / L1
