@@ -47,6 +47,16 @@ final class LockedSign {
     @ObservationIgnored private var registration: ParkWire.Registration? {
         didSet { waker.registration = registration }
     }
+
+    /// A new node run (ParkWaker.onNewRun): its frame ids (f1, f2…) and
+    /// stream ids (m1, m2…) start over, so what was seen or attached before
+    /// means nothing now. Without this a request after a node restart was
+    /// dropped as a "resend" (12 mini, 12-18).
+    private func newNodeRun() {
+        ledger.newRun()
+        for l in links.values { if let id = l.doorId { FipsBunkerDoor.shared.detachParked(id) } }
+        links = [:]
+    }
     @ObservationIgnored private lazy var slots = URLSessionWakeSlots(owner: self)
     @ObservationIgnored private lazy var pool = WakePool(slots: slots)
     @ObservationIgnored private lazy var waker: ParkWaker = {
@@ -56,6 +66,7 @@ final class LockedSign {
             foreground: { UIApplication.shared.applicationState != .background },
             onWake: { [weak self] reg, items in self?.handleWake(reg, items) })
         w.onParked = { [weak self] n in self?.state = .ready(parked: n) }
+        w.onNewRun = { [weak self] in self?.newNodeRun() }
         return w
     }()
     @ObservationIgnored private let line = LiveLine()
@@ -245,6 +256,12 @@ nonisolated struct FrameLedger {
     static let keep = 2048
     private var order: [String] = []
     private var seen: Set<String> = []
+
+    /// The node restarted: its ids start over, so none seen before counts.
+    mutating func newRun() {
+        order = []
+        seen = []
+    }
 
     /// True the first time `id` is seen.
     mutating func firstTime(_ id: String) -> Bool {

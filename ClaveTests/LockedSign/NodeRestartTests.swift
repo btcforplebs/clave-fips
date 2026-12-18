@@ -183,6 +183,16 @@ final class NodeRestartTests: XCTestCase {
             onWake: { reg, items in wakes.append((reg, items)) })
         var held = 0, released = 0
         waker.holdTime = { held += 1; return { released += 1 } }
+        // As LockedSign does: frames once per id, the ids reset per node run.
+        var ledger = FrameLedger()
+        var handled: [String] = []
+        waker.onNewRun = { ledger.newRun() }
+        waker.onWake = { reg, items in
+            wakes.append((reg, items))
+            for case .frame(let id, _, _, let msg) in items where ledger.firstTime(id) { handled.append(msg) }
+        }
+        // A request before the restart used id f1 (the node numbers from f1).
+        _ = ledger.firstTime("f1")
         slots.waker = waker
         slots.url = { [weak waker] i in waker?.registration.map { ParkWire.waitURL($0, slot: i) } }
 
@@ -207,6 +217,7 @@ final class NodeRestartTests: XCTestCase {
         await wait("woken with the request") {
             wakes.contains { $0.1 == [.frame(id: "f1", conn: "m1", peer: "", msg: "[\"REQ\",\"x\"]")] }
         }
+        XCTAssertEqual(handled, ["[\"REQ\",\"x\"]"], "f1 of the new node run is a new frame, not a resend")
     }
 
     func testEmptyWaitsRegisterOncePerTenSeconds() async {

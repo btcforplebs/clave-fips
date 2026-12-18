@@ -71,6 +71,18 @@ final class ParkWireTests: XCTestCase {
         XCTAssertTrue(l.firstTime("f2"))
     }
 
+    // 12 mini, 12-18: after a node restart the node numbers frames from f1
+    // again; a new request's frames must not be taken for resends.
+    func testAfterANodeRestartTheSameIdsAreNewFrames() {
+        var l = FrameLedger()
+        XCTAssertTrue(l.firstTime("f1"))
+        XCTAssertTrue(l.firstTime("f2"))
+        l.newRun()
+        XCTAssertTrue(l.firstTime("f1"))
+        XCTAssertTrue(l.firstTime("f2"))
+        XCTAssertFalse(l.firstTime("f2"), "a resend in the new run is still caught")
+    }
+
     func testTheLedgerForgetsOnlyTheOldest() {
         var l = FrameLedger()
         for i in 0..<(FrameLedger.keep + 1) { XCTAssertTrue(l.firstTime("f\(i)")) }
