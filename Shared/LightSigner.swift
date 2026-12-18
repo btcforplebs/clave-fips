@@ -779,6 +779,9 @@ enum LightSigner {
     }
 
     static let batchNotAllowed = "Batch not allowed: send the items one by one"
+    static let batchTooLarge = "Batch result too large: split the batch"
+    /// Room left under NIP-44's 65,535-byte plaintext for the reply's id and keys.
+    static let maxBatchReplyBytes = 60_000
 
     /// A batch's result: a JSON array with one `{"result": …}` or
     /// `{"error": …}` per item, in order. Permissions were checked already.
@@ -802,7 +805,13 @@ enum LightSigner {
         guard let d = try? JSONSerialization.data(withJSONObject: items, options: [.withoutEscapingSlashes]) else {
             return (nil, "Batch result could not be encoded")
         }
-        return (String(decoding: d, as: UTF8.self), nil)
+        let result = String(decoding: d, as: UTF8.self)
+        // The reply carries this string escaped once more inside the NIP-46
+        // response, which must fit one NIP-44 plaintext (65,535 bytes). Over
+        // that, encryption throws and the client would get no answer at all.
+        let inReply = (try? JSONSerialization.data(withJSONObject: [result], options: [.withoutEscapingSlashes]))?.count ?? .max
+        guard inReply <= maxBatchReplyBytes else { return (nil, batchTooLarge) }
+        return (result, nil)
     }
 
     // MARK: - Helpers

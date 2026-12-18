@@ -138,6 +138,21 @@ final class BatchMethodsTests: XCTestCase {
         XCTAssertTrue(ClientPermissions.batchFits(Array(repeating: "x", count: ClientPermissions.maxBatchItems)))
     }
 
+    func testABatchWhoseReplyWouldNotFitNIP44SaysSplit() async throws {
+        trust(.full)
+        // Input fits (under 64 KB), but the signed events, escaped twice in
+        // the reply, would pass NIP-44's 65,535-byte limit.
+        let fat = note(1).replacingOccurrences(of: "\"hi\"", with: "\"" + String(repeating: "x", count: 2_700) + "\"")
+        let batch = Array(repeating: fat, count: 22)
+        XCTAssertTrue(ClientPermissions.batchFits(batch))
+        let (_, reply) = try await run("sign_events", batch)
+        XCTAssertEqual(reply?["error"] as? String, LightSigner.batchTooLarge, "the client must get an answer")
+        // Half of it fits and signs.
+        let (status, half) = try await run("sign_events", Array(batch.prefix(11)))
+        XCTAssertEqual(status, "signed")
+        XCTAssertEqual(items(half).count, 11)
+    }
+
     // MARK: decrypt_many
 
     func testDecryptManyNeedsTheSingleMethodGrant() async throws {
