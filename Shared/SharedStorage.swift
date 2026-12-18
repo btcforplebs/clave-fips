@@ -2,7 +2,7 @@ import Foundation
 import Security
 import os.log
 
-private let logger = Logger(subsystem: "dev.nostr.clave", category: "storage")
+nonisolated private let logger = Logger(subsystem: "dev.nostr.clave", category: "storage")
 
 enum SharedStorage {
 
@@ -168,15 +168,36 @@ enum SharedStorage {
 
     // MARK: - Protected Kinds (Always Ask)
 
+    /// Kinds a medium-trust app must ask for. Audit round 2, S2: besides
+    /// profile, contacts, deletes, relay list and app data, the lists that
+    /// move or hide DMs and relay AUTH as the user: 10050 (DM relays),
+    /// 10000 (mute list), 22242 (NIP-42 AUTH), 10019 (nutzap info), 10006
+    /// (blocked relays), 10007 (search relays).
+    static let defaultProtectedKinds: Set<Int> = [0, 3, 5, 10002, 30078,
+                                                  10050, 10000, 22242, 10019, 10006, 10007]
+
+    /// Kinds added to the default in protected-kinds version 2. Installs
+    /// that saved their own list before that get them once; a kind the user
+    /// removes after that stays removed.
+    static let protectedKindsAddedInV2: Set<Int> = [10050, 10000, 22242, 10019, 10006, 10007]
+    private static let protectedKindsVersionKey = "protectedKindsVersion"
+    private static let protectedKindsVersion = 2
+
     static func getProtectedKinds() -> Set<Int> {
         guard let arr = defaults.array(forKey: SharedConstants.blockedKindsKey) as? [Int] else {
-            return [0, 3, 5, 10002, 30078]
+            return defaultProtectedKinds
+        }
+        if defaults.integer(forKey: protectedKindsVersionKey) < protectedKindsVersion {
+            let migrated = Set(arr).union(protectedKindsAddedInV2)
+            setProtectedKinds(migrated)
+            return migrated
         }
         return Set(arr)
     }
 
     static func setProtectedKinds(_ kinds: Set<Int>) {
         defaults.set(Array(kinds), forKey: SharedConstants.blockedKindsKey)
+        defaults.set(protectedKindsVersion, forKey: protectedKindsVersionKey)
     }
 
     // MARK: - Multi-account filtered readers
@@ -687,8 +708,15 @@ enum SharedStorage {
 
     enum ProcessedStatus { case markedNew, alreadyProcessed }
 
-    private static let processedEventIDsCap = 200
-    private static let processedEventIDsAgeWindow: Double = 60  // seconds
+    /// The FIPS door takes events up to ±`requestMaxSkew` s from now
+    /// (`FipsBunkerDoor.maxSkew` in ClaveSignerKit; change both together).
+    static let requestMaxSkew: Double = 120
+    /// Audit round 2, N1: an id is kept for at least 2 × the door's skew, so
+    /// a request can't be replayed while the door would still take it. The
+    /// cap is the door's own `seenIds` size, so a junk flood that flushes
+    /// the door's list doesn't flush this one first.
+    static let processedEventIDsCap = 1024
+    static let processedEventIDsAgeWindow: Double = 2 * requestMaxSkew  // seconds
 
     #if DEBUG
     nonisolated(unsafe) private static var processedEventIDsKeyOverride: String?
@@ -767,8 +795,12 @@ enum SharedStorage {
     // app had just removed. `locked` adds a lock item in the shared Keychain
     // group: SecItemAdd is atomic, so only one process holds it. A holder
     // that died leaves it behind, so a lock older than `lockStaleAfter` is
-    // broken. If the Keychain can't be used at all, the body still runs
-    // under the in-process lock (never deadlock the signer).
+    // broken. Breaking matches the stale item's own token (kept in
+    // kSecAttrGeneric, which a delete query can match), so a fresh lock
+    // another process took meanwhile is never deleted (audit round 2).
+    // If the Keychain lock can't be had, `locked` still runs the body under
+    // the in-process lock (never deadlock the signer), but `lockedStrict`
+    // refuses: the connect gate uses it and must not fail open.
 
     static let lockStaleAfter: TimeInterval = 3
     private static let lockService = "dev.nostr.clavefips.lock"
@@ -779,7 +811,9 @@ enum SharedStorage {
 
     /// Runs `body` while holding the storage lock in this process and in
     /// every other process that shares the Keychain group. Re-entrant.
-    static func locked<T>(_ body: () throws -> T) rethrows -> T {
+    /// If the cross-process lock can't be had, `body` runs anyway under the
+    /// in-process lock; use `lockedStrict` where that must not happen.
+    nonisolated static func locked<T>(_ body: () throws -> T) rethrows -> T {
         processLock.lock()
         defer { processLock.unlock() }
         if lockDepth == 0 { lockToken = acquireKeychainLock() }
@@ -791,7 +825,20 @@ enum SharedStorage {
         return try body()
     }
 
-    private static func lockQuery() -> [String: Any] {
+    /// Like `locked`, but returns nil without running `body` when the
+    /// cross-process lock isn't held (it timed out under contention, or the
+    /// Keychain can't be used). Fails closed.
+    nonisolated static func lockedStrict<T>(_ body: () throws -> T) rethrows -> T? {
+        try locked {
+            guard lockToken != nil else {
+                logger.error("[Storage] cross-process lock not held; refusing")
+                return nil
+            }
+            return try body()
+        }
+    }
+
+    nonisolated private static func lockQuery() -> [String: Any] {
         var q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: lockService,
@@ -801,8 +848,9 @@ enum SharedStorage {
         return q
     }
 
-    /// The lock item's value: 8 bytes of time (ms since 1970) + 16 random.
-    private static func acquireKeychainLock() -> Data? {
+    /// The lock item's value (and kSecAttrGeneric): 8 bytes of time (ms
+    /// since 1970) + 16 random.
+    nonisolated private static func acquireKeychainLock() -> Data? {
         var rnd = [UInt8](repeating: 0, count: 16)
         _ = SecRandomCopyBytes(kSecRandomDefault, 16, &rnd)
         let deadline = Date().addingTimeInterval(lockStaleAfter * 2)
@@ -811,6 +859,7 @@ enum SharedStorage {
             let token = Data(bytes: &ms, count: 8) + Data(rnd)
             var add = lockQuery()
             add[kSecValueData as String] = token
+            add[kSecAttrGeneric as String] = token
             add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             let st = SecItemAdd(add as CFDictionary, nil)
             if st == errSecSuccess { return token }
@@ -818,12 +867,12 @@ enum SharedStorage {
                 logger.error("[Storage] lock unavailable (\(st)); in-process lock only")
                 return nil
             }
-            if let held = readLockItem(), held.count >= 8 {
-                let heldMs = held.prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+            if let held = readLockItem(), held.value.count >= 8 {
+                let heldMs = held.value.prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
                 let age = Date().timeIntervalSince1970 - Double(heldMs) / 1000
                 if age > lockStaleAfter || age < -lockStaleAfter {
                     logger.notice("[Storage] breaking stale lock (age \(age, format: .fixed(precision: 1))s)")
-                    SecItemDelete(lockQuery() as CFDictionary)
+                    breakStaleLock(held)
                     continue
                 }
             }
@@ -835,34 +884,69 @@ enum SharedStorage {
         }
     }
 
-    private static func readLockItem() -> Data? {
+    /// Deletes the lock item only if it is still the one judged stale. The
+    /// match on kSecAttrGeneric is part of the delete itself, so another
+    /// process that broke the same stale lock and took a fresh one keeps it.
+    /// An item with no kSecAttrGeneric was written by an older build, which
+    /// never matches by token; it is deleted as before.
+    nonisolated private static func breakStaleLock(_ held: (value: Data, generic: Data?)) {
+        var q = lockQuery()
+        if let g = held.generic { q[kSecAttrGeneric as String] = g }
+        SecItemDelete(q as CFDictionary)
+    }
+
+    nonisolated private static func readLockItem() -> (value: Data, generic: Data?)? {
         var q = lockQuery()
         q[kSecReturnData as String] = true
+        q[kSecReturnAttributes as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess else { return nil }
-        return out as? Data
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+              let dict = out as? [String: Any],
+              let value = dict[kSecValueData as String] as? Data else { return nil }
+        return (value, dict[kSecAttrGeneric as String] as? Data)
     }
 
     /// Removes the lock item only if it is still ours (it may have been
-    /// broken as stale and taken by another process).
-    private static func releaseKeychainLock(_ token: Data) {
-        guard readLockItem() == token else { return }
-        SecItemDelete(lockQuery() as CFDictionary)
+    /// broken as stale and taken by another process). The token match is
+    /// in the delete query, so there is no gap between check and delete.
+    nonisolated private static func releaseKeychainLock(_ token: Data) {
+        var q = lockQuery()
+        q[kSecAttrGeneric as String] = token
+        SecItemDelete(q as CFDictionary)
     }
 
     #if DEBUG
     /// Tests: plant a lock item as another process would.
-    static func _plantLockForTesting(ageSeconds: TimeInterval) {
+    /// `legacy`: no kSecAttrGeneric, as an older build writes it.
+    /// Returns the token planted.
+    @discardableResult
+    static func _plantLockForTesting(ageSeconds: TimeInterval, legacy: Bool = false, fill: UInt8 = 7) -> Data {
         SecItemDelete(lockQuery() as CFDictionary)
         var ms = UInt64((Date().timeIntervalSince1970 - ageSeconds) * 1000).bigEndian
+        let token = Data(bytes: &ms, count: 8) + Data(repeating: fill, count: 16)
         var add = lockQuery()
-        add[kSecValueData as String] = Data(bytes: &ms, count: 8) + Data(repeating: 7, count: 16)
+        add[kSecValueData as String] = token
+        if !legacy { add[kSecAttrGeneric as String] = token }
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(add as CFDictionary, nil)
+        return token
+    }
+    /// Re-stamps the lock item in place as a live holder would (no gap in
+    /// which another process could add its own).
+    static func _refreshLockForTesting(fill: UInt8) {
+        var ms = UInt64(Date().timeIntervalSince1970 * 1000).bigEndian
+        let token = Data(bytes: &ms, count: 8) + Data(repeating: fill, count: 16)
+        SecItemUpdate(lockQuery() as CFDictionary,
+                      [kSecValueData as String: token, kSecAttrGeneric as String: token] as CFDictionary)
     }
     static func _removeLockForTesting() { SecItemDelete(lockQuery() as CFDictionary) }
     static var _lockItemExistsForTesting: Bool { readLockItem() != nil }
+    static var _lockItemValueForTesting: Data? { readLockItem()?.value }
+    /// Runs the stale-break step on `stale` as a racing process would after
+    /// it read that item.
+    static func _breakStaleLockForTesting(_ stale: Data) { breakStaleLock((stale, stale)) }
+    static var _holdsCrossProcessLockForTesting: Bool { processLock.lock(); defer { processLock.unlock() }; return lockToken != nil }
     #endif
 
     // MARK: - Helpers

@@ -202,6 +202,10 @@ struct ConnectTabView: View {
                     Text("One-time link · over FIPS only")
                         .font(.system(size: 12.5))
                         .foregroundStyle(NV.muted)
+                    Text("An app that signs in asks you before every request until you raise it.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(NV.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .multilineTextAlignment(.center)
                 .padding(.top, 16)
@@ -229,6 +233,9 @@ struct ConnectTabView: View {
                 .accessibilityHint("Makes a new secret. Apps already paired keep working.")
             }
             .frame(maxWidth: .infinity)
+            // The QR and Share hold the live secret (audit round 2, S3):
+            // hide them from the app-switcher snapshot like the full-screen QR.
+            .snapshotProtected()
         }
     }
 
@@ -355,7 +362,7 @@ enum ConnectCode: Equatable {
     var message: String {
         switch self {
         case .preBind:
-            "Allow it, then scan Meshign's QR from that app. It signs in over FIPS, never relays."
+            "Allow it, then scan Meshign's QR from that app. It asks you before every request until you raise it in Meshign. It signs in over FIPS, never relays."
         case .nostrconnect, .relayBunker:
             "It goes through relays, and Meshign signs over FIPS only. In Nostr Vault, pick FIPS sign-in and scan Meshign's code from Show QR."
         case .fipsSignerLink:

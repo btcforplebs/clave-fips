@@ -17,6 +17,7 @@ struct ConnectHelpSheet: View {
                         step(1, "Copy the sign-in link, or let the other app scan its code.")
                         step(2, "Paste it where the app asks for a bunker link. That app needs FIPS on its device too.")
                         step(3, "The app reaches this phone through the mesh, on the signer's door (port 4846).")
+                        step(4, "Meshign asks you before each of that app's requests. To let it sign without asking, raise it in Apps.")
                     }
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)

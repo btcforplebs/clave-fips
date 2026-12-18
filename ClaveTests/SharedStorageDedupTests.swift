@@ -30,20 +30,21 @@ final class SharedStorageDedupTests: XCTestCase {
     }
 
     func test_ringBufferEvictsOldestPastCap() {
-        // Cap is 200. Insert 201 unique ids with fresh timestamps so age-eviction
+        // Insert cap + 1 unique ids with fresh timestamps so age-eviction
         // doesn't kick in. The first should be evicted by cap.
         let now = Date().timeIntervalSince1970
-        for i in 0..<201 {
+        let cap = SharedStorage.processedEventIDsCap
+        for i in 0...cap {
             _ = SharedStorage.markEventProcessed(eventId: "id\(i)", createdAt: now)
         }
         // The very first id ("id0") should now NOT be considered processed.
         let result = SharedStorage.markEventProcessed(eventId: "id0", createdAt: now)
-        XCTAssertEqual(result, .markedNew, "id0 should have been evicted past the 200-entry cap")
+        XCTAssertEqual(result, .markedNew, "id0 should have been evicted past the \(cap)-entry cap")
     }
 
     func test_oldEntries_evictedByAge() {
         let now = Date().timeIntervalSince1970
-        let oldTs = now - 120  // 120s ago, beyond 60s window
+        let oldTs = now - SharedStorage.processedEventIDsAgeWindow - 30  // beyond the window
         _ = SharedStorage.markEventProcessed(eventId: "old", createdAt: oldTs)
 
         // Inserting a fresh event triggers age-based eviction sweep.
@@ -51,7 +52,7 @@ final class SharedStorageDedupTests: XCTestCase {
 
         // "old" should now be evicted by age, so re-inserting returns markedNew.
         let result = SharedStorage.markEventProcessed(eventId: "old", createdAt: oldTs)
-        XCTAssertEqual(result, .markedNew, "old entries should age out after 60s")
+        XCTAssertEqual(result, .markedNew, "old entries should age out after the window")
     }
 
     func test_concurrentMarks_serializeWithinProcess() async {

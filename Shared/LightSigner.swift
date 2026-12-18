@@ -225,6 +225,13 @@ enum LightSigner {
                     responseRelayUrl: responseRelayUrl
                 )
                 return result
+            case .busy:
+                // Storage lock not held: refuse without a reply, like a bad
+                // secret. Nothing was written; the client retries.
+                logger.error("[LightSigner] Connect refused: storage lock busy")
+                return RequestResult(method: method, eventKind: nil, clientPubkey: senderPubkey,
+                                     status: "blocked", errorMessage: "Signer busy",
+                                     v3Kind: v3Kind, v3Scope: v3Scope)
             case .rejected(let why):
                 // Wrong, expired or someone else's secret, and not paired.
                 // No signed reply (it would name the account to a stranger,
@@ -873,6 +880,9 @@ enum LightSigner {
         case reconnected
         case capReached
         case rejected(SharedStorage.SecretCheck)
+        /// The cross-process storage lock couldn't be had: nothing was
+        /// checked or written. The client's connect times out and it retries.
+        case busy
     }
 
     /// The `connect` decision, in one step under the storage lock: check the
@@ -883,7 +893,9 @@ enum LightSigner {
     static func connectGate(providedSecret: String, signer signerPubkey: String,
                             client senderPubkey: String, metadata: ConnectMetadata,
                             now: Date = Date()) -> ConnectGate {
-        SharedStorage.locked {
+        // lockedStrict: without the cross-process lock, two processes could
+        // both pass one secret or both slip under the cap (audit round 2).
+        let gate: ConnectGate? = SharedStorage.lockedStrict {
             let isExisting = SharedStorage.getClientPermissions(signer: signerPubkey, client: senderPubkey) != nil
             let check = SharedStorage.checkBunkerSecret(providedSecret, signer: signerPubkey,
                                                        client: senderPubkey, now: now)
@@ -902,9 +914,9 @@ enum LightSigner {
                 let ts = now.timeIntervalSince1970
                 SharedStorage.saveClientPermissions(ClientPermissions(
                     pubkey: senderPubkey,
-                    trustLevel: .medium,
+                    trustLevel: ClientPermissions.secretPairingTrust,
                     kindOverrides: [:],
-                    methodPermissions: ClientPermissions.defaultMethodPermissions,
+                    methodPermissions: ClientPermissions.secretPairingMethodPermissions,
                     name: cleanClientName(metadata.name),
                     url: metadata.url,
                     imageURL: metadata.imageURL,
@@ -923,6 +935,7 @@ enum LightSigner {
             SharedStorage.rotateBunkerSecret(for: signerPubkey, now: now)
             return .paired(isNew: !isExisting)
         }
+        return gate ?? .busy
     }
 
     /// `signerPubkey` is threaded from `handleRequest` so the activity entry
