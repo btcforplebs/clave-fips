@@ -3,7 +3,7 @@ import SwiftUI
 /// The Mesh tab (Night Vault): the FIPS node as a radar. This phone sits in
 /// the middle, peers sit on rings by round-trip time, linked ones joined by
 /// a line. Under it: link stats, the node key, and the closest peers.
-/// Reads `FipsMeshStore` (mock data until the status contract is wired).
+/// Reads `FipsMeshStore`: FIPS Node's bridge (mock only in DEBUG stills).
 struct MeshTabView: View {
     @State private var store = FipsMeshStore.shared
     @State private var path = NavigationPath()
@@ -23,7 +23,7 @@ struct MeshTabView: View {
                             .frame(height: 290)
                             .padding(.top, 4)
                         NightStats(items: [
-                            .init(value: "\(s.linkedCount) of \(s.peers.count)", label: "peers linked", color: NV.mint),
+                            .init(value: s.peerFeed ? "\(s.linkedCount) of \(s.peers.count)" : "–", label: "peers linked", color: NV.mint),
                             .init(value: bestPath(s), label: "best path"),
                             .init(value: MeshFormat.duration(s.uptime), label: "node up"),
                         ])
@@ -102,10 +102,12 @@ struct MeshTabView: View {
                 Spacer()
                 CopyKeyButton(value: s.nodeNpub)
             }
-            Text(s.meshAddress)
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(NV.muted)
-                .textSelection(.enabled)
+            if !s.meshAddress.isEmpty {
+                Text(s.meshAddress)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(NV.muted)
+                    .textSelection(.enabled)
+            }
         }
     }
 
@@ -156,10 +158,13 @@ struct MeshTabView: View {
     }
 
     private func how(_ p: FipsMeshPeer) -> String {
-        switch p.origin {
-        case .nearby: "\(p.transport.rawValue) · nearby"
-        case .recommended, .discovered: "\(p.transport.rawValue) · \(p.origin == .recommended ? "public node" : "found")"
+        let where_: String? = switch p.origin {
+        case .nearby: "nearby"
+        case .recommended: "public node"
+        case .discovered: "found"
+        case nil: nil
         }
+        return [p.transport?.rawValue, where_].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func offState(_ s: FipsMeshStatus) -> some View {

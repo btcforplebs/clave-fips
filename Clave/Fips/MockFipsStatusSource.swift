@@ -1,5 +1,7 @@
 import Foundation
 
+#if DEBUG
+
 /// Fake but realistic FIPS Node status for the design phase. Keys are random
 /// throwaway npubs (valid bech32, nobody's account); transport addresses use
 /// the RFC 5737 documentation ranges. Latency jitters a little on each
@@ -128,4 +130,5 @@ enum MockPairedApps {
         ]
     }
 }
+#endif
 #endif

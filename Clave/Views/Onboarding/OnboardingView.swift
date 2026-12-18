@@ -300,7 +300,6 @@ struct OnboardingView: View {
             Spacer()
 
             Button {
-                appState.registerWithProxy()
             } label: {
                 Text("Get Started")
                     .frame(maxWidth: .infinity)

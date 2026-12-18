@@ -33,14 +33,18 @@ struct MeshNodeView: View {
 
             if s.reachability == .running {
                 Section("This node") {
-                    LabeledContent("Mesh address") {
-                        Text(s.meshAddress)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
-                            .multilineTextAlignment(.trailing)
+                    if !s.meshAddress.isEmpty {
+                        LabeledContent("Mesh address") {
+                            Text(s.meshAddress)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                                .multilineTextAlignment(.trailing)
+                        }
                     }
                     LabeledContent("Up for", value: MeshFormat.duration(s.uptime))
-                    LabeledContent("Largest packet", value: "\(s.mtu) bytes")
+                    if s.mtu > 0 {
+                        LabeledContent("Largest packet", value: "\(s.mtu) bytes")
+                    }
                 }
 
                 Section {
@@ -50,11 +54,12 @@ struct MeshNodeView: View {
                         }
                     }
                 } header: {
-                    Text("Peers · \(s.linkedCount) linked of \(s.peers.count)")
+                    Text(s.peerFeed ? "Peers · \(s.linkedCount) linked of \(s.peers.count)" : "Peers")
                 } footer: {
                     Text("The node picks peers on its own and swaps them as links come and go. None are pinned.")
                 }
 
+                if !s.discoveryRelays.isEmpty {
                 Section {
                     ForEach(s.peersPerRelay, id: \.relay) { item in
                         HStack {
@@ -74,9 +79,10 @@ struct MeshNodeView: View {
                 } footer: {
                     Text("Nostr relays the node reads mesh adverts (kind 37195) from. A peer can be found on more than one.")
                 }
+                }
             }
 
-            Section { MeshPreviewBanner() }
+            if store.isMock { Section { MeshPreviewBanner() } }
         }
         .onAppear {
             #if DEBUG
@@ -223,26 +229,37 @@ struct MeshPeerDetailView: View {
         }
 
         Section("Link") {
-            HStack {
-                Text("Transport")
-                Spacer()
-                Image(systemName: peer.transportSymbol).foregroundStyle(.secondary)
-                Text(peer.transport.rawValue).foregroundStyle(.secondary)
+            if let transport = peer.transport {
+                HStack {
+                    Text("Transport")
+                    Spacer()
+                    Image(systemName: peer.transportSymbol).foregroundStyle(.secondary)
+                    Text(transport.rawValue).foregroundStyle(.secondary)
+                }
             }
-            HStack {
-                Text("Address")
-                Spacer()
-                Text(peer.transportAddress)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+            if let address = peer.transportAddress {
+                HStack {
+                    Text("Address")
+                    Spacer()
+                    Text(address)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
             }
             LabeledContent("Last heard", value: MeshFormat.ago(peer.lastSeen))
-            LabeledContent("Received", value: MeshFormat.bytes(peer.bytesIn))
-            LabeledContent("Sent", value: MeshFormat.bytes(peer.bytesOut))
+            if let bytesIn = peer.bytesIn {
+                LabeledContent("Received", value: MeshFormat.bytes(bytesIn))
+            }
+            if let bytesOut = peer.bytesOut {
+                LabeledContent("Sent", value: MeshFormat.bytes(bytesOut))
+            }
         }
 
+        // Only what the node reported: no "Found on" without adverts or a
+        // nearby link, no "Why this peer" without an origin.
+        if !peer.advertRelays.isEmpty || peer.origin == .nearby {
         Section {
             if peer.advertRelays.isEmpty {
                 Label("Found nearby, no relay involved", systemImage: peer.transportSymbol)
@@ -268,11 +285,15 @@ struct MeshPeerDetailView: View {
                  : "Relays where this peer's mesh advert (kind 37195) was seen, newest first.")
         }
 
-        Section {
-            Text(originText(peer.origin))
-                .font(.subheadline)
-        } header: {
-            Text("Why this peer")
+        }
+
+        if let origin = peer.origin {
+            Section {
+                Text(originText(origin))
+                    .font(.subheadline)
+            } header: {
+                Text("Why this peer")
+            }
         }
 
         Section {

@@ -45,15 +45,8 @@ extension AppState {
         guard !pubkey.isEmpty else { return nil }
         let secret = SharedStorage.getBunkerSecret(for: pubkey)
         guard !secret.isEmpty else { return nil }
-        if FipsOnly.enabled {
-            // No relay in the link: the signer's FIPS node and its addresses.
-            return FipsSignerNode.shared.bunkerURI(signerPubkey: pubkey, secret: secret)
-        }
-        var allowed = CharacterSet.urlQueryAllowed
-        allowed.remove(charactersIn: ":/")
-        let relay = SharedConstants.relayURL
-            .addingPercentEncoding(withAllowedCharacters: allowed) ?? SharedConstants.relayURL
-        return "bunker://\(pubkey)?relay=\(relay)&secret=\(secret)"
+        // No relay in the link: the signer's FIPS node and its addresses.
+        return FipsSignerNode.shared.bunkerURI(signerPubkey: pubkey, secret: secret)
     }
 
     /// Reconstruct minimum Account records from Keychain when accountsKey
@@ -206,9 +199,6 @@ extension AppState {
         // populate once the relay reply arrives.
         profileImage = nil
 
-        // Async: register this account's pubkey with the proxy + fetch
-        // kind:0 profile. Fire-and-forget.
-        registerWithProxy()
         fetchProfileIfNeeded()
 
         return account
@@ -245,41 +235,22 @@ extension AppState {
     /// write. If interrupted mid-way, the worst case is a visible
     /// Account row that fails to load — recoverable by re-deleting.
     func deleteAccount(pubkey: String) {
-        // 1. Unpair this account's clients with the proxy. Best-effort —
-        //    failures enqueue retry. Keychain entry must still exist for
-        //    NIP-98 signing. Bug D fix: pass `signer: pubkey` so the unpair
-        //    is signed with the to-be-deleted account's nsec, targeting the
-        //    correct (signer, client) row on the proxy. Without this, the
-        //    unpair signed with current's nsec hit `(signer=current, client=X)`
-        //    which doesn't exist → 200 "no pair found" → proxy keeps the real
-        //    `(signer=deleted, client=X)` row as an orphan.
-        let clientsToUnpair = SharedStorage.getConnectedClients(for: pubkey)
-        for client in clientsToUnpair {
-            unpairClientWithProxy(clientPubkey: client.pubkey, signer: pubkey)
-        }
-        // Drop any pending pair ops for this signer (proxy will GC its rows).
+        // 1. Drop any queued pair ops left by older builds for this signer.
         let pairOpsToDrop = SharedStorage.getPendingPairOps(for: pubkey)
         for op in pairOpsToDrop {
             SharedStorage.removePendingPairOp(id: op.id)
         }
 
-        // 2. Unregister this account from the proxy. Bug D fix: explicit
-        //    signer ensures the unregister is auth'd by the to-be-deleted
-        //    account, removing its (token, deletedPubkey) mapping. Without
-        //    this, a deleted non-current account stayed registered on the
-        //    proxy and kept receiving APNs pushes the device couldn't action.
-        unregisterWithProxy(signer: pubkey)
-
-        // 3. Delete Keychain entry.
+        // 2. Delete Keychain entry.
         SharedKeychain.deleteNsec(for: pubkey)
 
-        // 4. Remove this signer's bunker secret from the per-signer dict.
+        // 3. Remove this signer's bunker secret from the per-signer dict.
         //    rotateBunkerSecret(for:) overwrites with random — equivalent
         //    to deletion for security purposes (the old secret can't be
         //    recovered) but leaves an unused entry. Acceptable hygiene.
         _ = SharedStorage.rotateBunkerSecret(for: pubkey)
 
-        // 5. Remove this account's records — scoped, NEVER touches other
+        // 4. Remove this account's records — scoped, NEVER touches other
         //    accounts' rows.
         SharedStorage.unpairAllClients(for: pubkey)
         // Filter activity / pending / pendingPairOps by signer
@@ -295,7 +266,7 @@ extension AppState {
             SharedConstants.sharedDefaults.set(data, forKey: SharedConstants.pendingRequestsKey)
         }
 
-        // 6. Remove cached profile image file. Bug F3 fix: also delete the
+        // 5. Remove cached profile image file. Bug F3 fix: also delete the
         //    per-pubkey cache file. Without this, deleted accounts left
         //    `cached-profile-<pubkey>.dat` orphans on disk forever.
         try? FileManager.default.removeItem(at: cachedImageURL(for: pubkey))
@@ -306,11 +277,11 @@ extension AppState {
             try? FileManager.default.removeItem(at: imageURL)
         }
 
-        // 7. Remove from accounts list, persist accountsKey.
+        // 6. Remove from accounts list, persist accountsKey.
         accounts.removeAll { $0.pubkeyHex == pubkey }
         persistAccounts()
 
-        // 8. Auto-switch or clear current.
+        // 7. Auto-switch or clear current.
         if currentAccount?.pubkeyHex == pubkey {
             currentAccount = accounts.first
             persistCurrentAccountPubkey()
@@ -330,25 +301,15 @@ extension AppState {
     /// The account can be re-paired with new clients immediately afterward.
     ///
     /// Steps:
-    ///   1. For each ConnectedClient: fire-and-forget unpair-client to the
-    ///      proxy (NIP-98 signed with the signer's nsec). Network failures
-    ///      enqueue a pendingPairOp via the existing retry mechanism — same
-    ///      contract as single-client revoke from HomeView swipe.
-    ///   2. Drop pending pair-ops for this signer — the proxy will GC its
-    ///      rows server-side regardless.
-    ///   3. Wipe local ConnectedClient + ClientPermissions rows for this
+    ///   1. Drop pair ops queued by older builds for this signer.
+    ///   2. Wipe local ConnectedClient + ClientPermissions rows for this
     ///      signer (scoped helper — never touches other accounts' rows).
     ///
-    /// Each per-client unpair logs its own ActivityEntry via the existing
-    /// unpairClientWithProxy path — no summary entry added here. Returns the
-    /// count of clients that were targeted (the number of unpair-client
-    /// requests fired); useful for caller-side feedback like haptics.
+    /// Returns the count of clients removed; useful for caller-side
+    /// feedback like haptics.
     @discardableResult
     func clearAllClients(for signerPubkeyHex: String) -> Int {
         let clientsToUnpair = SharedStorage.getConnectedClients(for: signerPubkeyHex)
-        for client in clientsToUnpair {
-            unpairClientWithProxy(clientPubkey: client.pubkey, signer: signerPubkeyHex)
-        }
         let pairOpsToDrop = SharedStorage.getPendingPairOps(for: signerPubkeyHex)
         for op in pairOpsToDrop {
             SharedStorage.removePendingPairOp(id: op.id)

@@ -102,7 +102,7 @@ extension FipsMeshPeer {
 
     var transportSymbol: String {
         switch transport {
-        case .udp, .tcp: "globe"
+        case .udp, .tcp, nil: "globe"
         case .ble: "antenna.radiowaves.left.and.right"
         case .lan: "wifi"
         }
@@ -163,7 +163,7 @@ struct NodeKeyBadge: View {
     }
 }
 
-/// Banner shown while the screens read the mock source.
+/// Banner shown while the screens read the mock source (DEBUG stills only).
 struct MeshPreviewBanner: View {
     var body: some View {
         Label("Design preview: sample peers and relays, not live data", systemImage: "paintpalette")
@@ -196,15 +196,14 @@ struct MeshPeerRow: View {
     }
 
     private var subtitle: String {
-        let how = peer.transport.rawValue
-        switch peer.origin {
-        case .nearby:
-            return "\(how) · nearby"
-        case .recommended, .discovered:
-            guard let first = peer.advertRelays.first else { return how }
+        var parts = [peer.transport?.rawValue ?? peer.transportAddress].compactMap { $0 }
+        if peer.origin == .nearby {
+            parts.append("nearby")
+        } else if let first = peer.advertRelays.first {
             let more = peer.advertRelays.count > 1 ? " +\(peer.advertRelays.count - 1)" : ""
-            return "\(how) · via \(MeshFormat.relayHost(first.relay))\(more)"
+            parts.append("via \(MeshFormat.relayHost(first.relay))\(more)")
         }
+        return parts.isEmpty ? MeshFormat.shortNpub(peer.npub) : parts.joined(separator: " · ")
     }
 
     @ViewBuilder

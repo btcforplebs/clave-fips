@@ -227,13 +227,6 @@ struct MainTabView: View {
             // surface would briefly contain stale rows on first wake.
             appState.purgeStalePendingRequests()
             appState.refreshPendingRequests()
-            // Opportunistic re-register if any account's cached "last success"
-            // is stale or the last attempt failed (e.g. POST timed out on bad
-            // cellular). Per-account throttle prevents hammering. Cheap
-            // idempotent upsert on the proxy side. Multi-account: iterates
-            // all accounts so a non-current account that's overdue still
-            // gets refreshed.
-            appState.ensureAllRegisteredFresh()
             // Sweep blank NC entries (see NotificationCenterSweep.swift).
             sweepBlankNotifications()
         case .inactive:
