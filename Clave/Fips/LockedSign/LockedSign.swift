@@ -175,7 +175,8 @@ final class LockedSign {
     }
 
     private func register() async -> ParkWire.Registration? {
-        let req = ParkWire.registerRequest(app: Self.appName)
+        // Renew with the token we hold; after a node restart the node ignores it.
+        let req = ParkWire.registerRequest(app: Self.appName, token: (registration ?? Self.savedRegistration)?.token)
         let reply = await Task.detached { FipsNodeBridge.ask(req, timeout: 1) }.value
         switch reply.flatMap(ParkWire.parseRegister) {
         case .ok(let r):

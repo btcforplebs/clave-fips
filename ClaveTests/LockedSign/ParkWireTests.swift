@@ -13,6 +13,10 @@ final class ParkWireTests: XCTestCase {
         XCTAssertEqual(o["v"] as? Int, 2)
         XCTAssertEqual(o["port"] as? Int, 4846)
         XCTAssertEqual(o["app"] as? String, "meshign")
+        XCTAssertNil(o["token"], "the first register has no token")
+        let renew = json(ParkWire.registerRequest(app: "meshign", token: "t1"))
+        XCTAssertEqual(renew["token"] as? String, "t1", "a later register renews with the token")
+        XCTAssertNil(json(ParkWire.registerRequest(app: "meshign", token: ""))["token"])
     }
 
     func testRegisterReplies() {
