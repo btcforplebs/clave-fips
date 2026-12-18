@@ -22,18 +22,27 @@ nonisolated enum FipsOutbox {
     static func post(_ event: [String: Any], now: Date = Date()) -> Bool {
         guard JSONSerialization.isValidJSONObject(event),
               let raw = try? JSONSerialization.data(withJSONObject: event) else { return false }
-        var list = load().filter { now.timeIntervalSince1970 - $0.at < ttl }
-        list.append(Entry(at: now.timeIntervalSince1970, event: raw))
-        save(Array(list.suffix(maxQueued)))
+        // Read-change-write under the storage lock, so a drain in the tunnel
+        // can't land between the read and the write (audit round 2, N3).
+        SharedStorage.locked {
+            var list = load().filter { now.timeIntervalSince1970 - $0.at < ttl }
+            list.append(Entry(at: now.timeIntervalSince1970, event: raw))
+            save(Array(list.suffix(maxQueued)))
+        }
         SharedSignal.post(SharedSignal.outbox)
         return true
     }
 
     /// Tunnel side: take every queued reply still in time.
     static func drain(now: Date = Date()) -> [[String: Any]] {
-        let list = load()
+        // Load and clear in one step under the storage lock: a reply the app
+        // posts in between would otherwise be cleared unread (audit round 2, N3).
+        let list: [Entry] = SharedStorage.locked {
+            let list = load()
+            if !list.isEmpty { SharedConstants.sharedDefaults.removeObject(forKey: key) }
+            return list
+        }
         guard !list.isEmpty else { return [] }
-        SharedConstants.sharedDefaults.removeObject(forKey: key)
         return list
             .filter { now.timeIntervalSince1970 - $0.at < ttl }
             .compactMap { (try? JSONSerialization.jsonObject(with: $0.event)) as? [String: Any] }

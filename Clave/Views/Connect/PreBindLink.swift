@@ -59,8 +59,11 @@ struct PreBindLink: Equatable {
 ///
 /// Audit rules kept (Tron #3, #13): the link carries the secret that is bound
 /// to this client only, and it stops working after `bunkerSecretTTL` (10 min).
-/// A stolen return URL is useless to any other client key. The only return
-/// accepted is `DeeplinkRouter.allowedReturn`.
+/// A stolen return URL is useless to any other client key, but not to an app
+/// that both opened the link with its own key and owns `nostrvault://`: iOS
+/// doesn't say which app gets a custom scheme two apps claim. So the pairing
+/// starts at `.low` (audit round 2, M1). The only return accepted is
+/// `DeeplinkRouter.allowedReturn`.
 struct ConnectHandoff: Identifiable, Equatable {
     let id = UUID()
     let link: PreBindLink

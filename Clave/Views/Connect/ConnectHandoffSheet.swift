@@ -4,8 +4,11 @@ import UIKit
 /// The same-phone Allow sheet (spec §1.1) for `meshign://connect…&return=`.
 /// Same ask as Scan/Paste's pre-bind card: who (the link's own name, never
 /// verified, so "calls itself"), which account, the app key small, and Allow
-/// held for 3 s. On Allow it pre-binds that client and opens Nostr Vault with
-/// the FIPS bunker link. Cancel opens nothing.
+/// held for 3 s. On Allow it pre-binds that client and opens the return URL
+/// with the FIPS bunker link. Cancel opens nothing. Whatever app owns the
+/// `nostrvault://` scheme gets that link, and Meshign can't check which one
+/// (audit round 2, M1), so the pairing it makes starts at `.low`
+/// (`ClientPermissions.secretPairingTrust`) and the sheet says so.
 struct ConnectHandoffSheet: View {
     let handoff: ConnectHandoff
 
@@ -31,7 +34,7 @@ struct ConnectHandoffSheet: View {
             Text("App key \(handoff.link.shortClient)")
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(NV.muted)
-            Text("On Allow, Meshign opens Nostr Vault with a sign-in link only this app key can use, for the next 10 minutes. It signs over FIPS, never relays.")
+            Text("On Allow, Meshign sends a sign-in link only this app key can use, for the next 10 minutes. Meshign can't check which app opens it, so the app asks you before every request until you raise it in Meshign. It signs over FIPS, never relays.")
                 .font(.subheadline)
                 .foregroundStyle(NV.silver.opacity(0.85))
                 .fixedSize(horizontal: false, vertical: true)
@@ -52,7 +55,7 @@ struct ConnectHandoffSheet: View {
                     .buttonStyle(NightOutlineButtonStyle())
                     .disabled(!canAllow)
                     .opacity(canAllow ? 1 : 0.45)
-                    .accessibilityHint("Opens Nostr Vault to finish signing in")
+                    .accessibilityHint("Opens the app that asked, to finish signing in")
             }
         }
         .padding(.horizontal, 24)

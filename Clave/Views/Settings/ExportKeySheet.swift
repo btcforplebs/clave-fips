@@ -38,7 +38,8 @@ struct ExportKeySheet: View {
                     Text(nsec)
                         .font(.system(size: 14, design: .monospaced))
                         .foregroundStyle(NV.silver)
-                        .textSelection(.enabled)
+                        // Not selectable (audit round 2, N6): the system Copy
+                        // skips the local-only + 120 s expiry the button sets.
                         .padding(16)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(NV.ink.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))

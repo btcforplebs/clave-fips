@@ -68,6 +68,18 @@ struct ClientPermissions: Codable, Identifiable {
         "nip44_encrypt", "nip44_decrypt"
     ]
 
+    /// Trust for a pairing made by a bunker `connect` with the secret
+    /// (Scan/Paste, the QR, the meshign://connect handoff). Audit round 2,
+    /// M1 + S1: whoever holds the secret pairs with no tap on the phone, and
+    /// Meshign can't check which app opened a handoff link. So it starts
+    /// at `.low` (ask for every request) until the user raises it.
+    static let secretPairingTrust: TrustLevel = .low
+
+    /// Method grants for that pairing: none, so DM encrypt/decrypt asks too
+    /// (`isMethodAllowed` doesn't look at the trust level). The user can
+    /// turn them on in the app's detail screen.
+    static let secretPairingMethodPermissions: Set<String> = []
+
     init(
         pubkey: String,
         trustLevel: TrustLevel,
