@@ -200,113 +200,40 @@ enum LightSigner {
                 logger.warning("[LightSigner] connect target mismatch: params[0]=\(target.prefix(8), privacy: .public) signer=\(signerPubkey.prefix(8), privacy: .public)")
             }
             let providedSecret = params.count >= 2 ? params[1] : ""
-            let expectedSecret = SharedStorage.getBunkerSecret(for: signerPubkey)
-
-            if !providedSecret.isEmpty && providedSecret == expectedSecret {
-                // Valid secret — check cap before creating new permissions.
-                // Bug E fix: scope existence check to (current signer, sender)
-                // so a client paired with one account doesn't skip permissions
-                // creation when bunker-connecting to a different account.
-                // Previously the legacy `getClientPermissions(for:)` scanned
-                // all signers, so isExistingClient=true for any cross-paired
-                // client → row never written for the new (signer, client)
-                // pair → HomeView's signer-scoped list missed the connection
-                // and per-connection activity lookups returned no entries.
-                let isExistingClient = SharedStorage.getClientPermissions(signer: signerPubkey, client: senderPubkey) != nil
-                if !isExistingClient {
-                    // Per-account scoping: count only this signer's clients.
-                    // Was using the unscoped getConnectedClients() which sums
-                    // every account's clients on the device — would falsely
-                    // reject a bunker-connect to a fresh account when other
-                    // accounts already had pairings. ApprovalSheet's cap check
-                    // (nostrconnect URI flow) was already per-signer; this
-                    // brings the bunker URI flow in line.
-                    let currentCount = SharedStorage.getConnectedClients(for: signerPubkey).count
-                    if currentCount >= Account.maxClientsPerAccount {
-                        logger.notice("[LightSigner] Bunker connect rejected: pairing cap reached (\(Account.maxClientsPerAccount))")
-                        let result = RequestResult(
-                            method: method, eventKind: nil, clientPubkey: senderPubkey,
-                            status: "blocked", errorMessage: "Pairing limit reached (\(Account.maxClientsPerAccount))"
-                        )
-                        logAndTrack(result: result, signerPubkey: signerPubkey, clientName: clientName)
-                        try await sendErrorResponse(
-                            requestId: requestId,
-                            error: "Pairing limit reached. Unpair an existing client in Meshign settings.",
-                            privateKey: privateKey, senderPubkeyData: senderPubkeyData,
-                            senderPubkey: senderPubkey, isNip04: isNip04,
-                            responseRelays: responseRelays,
-                            responseRelayUrl: responseRelayUrl
-                        )
-                        return result
-                    }
-                }
-
-                if !isExistingClient {
-                    let perms = ClientPermissions(
-                        pubkey: senderPubkey,
-                        trustLevel: .medium,
-                        kindOverrides: [:],
-                        methodPermissions: ClientPermissions.defaultMethodPermissions,
-                        name: connectMetadata.name,
-                        url: connectMetadata.url,
-                        imageURL: connectMetadata.imageURL,
-                        connectedAt: Date().timeIntervalSince1970,
-                        lastSeen: Date().timeIntervalSince1970,
-                        requestCount: 0,
-                        signerPubkeyHex: signerPubkey
-                    )
-                    SharedStorage.saveClientPermissions(perms)
-                    // Sprint 5a fix: also create the ConnectedClient row at
-                    // pair-time so the next bunker connect's cap-check at
-                    // line 175-176 sees this client. Pre-fix, the row was
-                    // created lazily by SharedStorage.updateClient on the
-                    // first signing request, so multiple bunker pairs could
-                    // land between connect and first sign without any of
-                    // them counting toward the 5-cap (field-tested 7-pair
-                    // bypass on build 63).
-                    //
-                    // Mirrors AppState.bunkerURI(for:) — bunker URI is
-                    // currently single-relay (SharedConstants.relayURL).
-                    // When multi-relay bunker URIs land (BACKLOG: "Multi-
-                    // relay bunker URI"), update this to match the URI
-                    // generator's relay set.
-                    SharedStorage.setClientRelayUrls(
-                        pubkey: senderPubkey,
-                        relayUrls: [SharedConstants.relayURL],
-                        signer: signerPubkey
-                    )
-                    logger.notice("[LightSigner] New client paired with valid secret (row created, relay=\(SharedConstants.relayURL, privacy: .public))")
-                } else {
-                    // Re-pair of an existing (signer, client) row: deliberately
-                    // do NOT overwrite name/url/imageURL from connectMetadata.
-                    // The in-app connection name is user-editable and is the
-                    // source of truth; a reconnect must not clobber a rename.
-                    // First-pair metadata is captured above when the row is
-                    // created.
-                    logger.notice("[LightSigner] Existing client re-paired with valid secret")
-                }
-                _ = SharedStorage.rotateBunkerSecret(for: signerPubkey)
-            } else if SharedStorage.getClientPermissions(signer: signerPubkey, client: senderPubkey) != nil {
-                // Already paired with THIS (signer, client) — allow reconnect
-                // without secret. Bug E fix: scope to current signer so a
-                // client paired with account A can't reconnect to account B
-                // without re-providing B's bunker secret.
+            let gate = connectGate(providedSecret: providedSecret, signer: signerPubkey,
+                                   client: senderPubkey, metadata: connectMetadata)
+            switch gate {
+            case .paired(let isNew):
+                logger.notice("[LightSigner] \(isNew ? "New client paired" : "Existing client re-paired", privacy: .public) with valid secret")
+            case .reconnected:
                 logger.notice("[LightSigner] Already-paired client reconnecting")
-            } else {
-                // Wrong or missing secret and no permissions — reject
-                logger.notice("[LightSigner] Connect rejected: invalid secret")
-                let result = RequestResult(method: method, eventKind: nil, clientPubkey: senderPubkey,
-                                           status: "blocked", errorMessage: "Invalid or missing secret",
-                                           v3Kind: v3Kind, v3Scope: v3Scope)
-                logAndTrack(result: result, signerPubkey: signerPubkey, clientName: clientName)
+            case .capReached:
+                logger.notice("[LightSigner] Bunker connect rejected: pairing cap reached (\(Account.maxClientsPerAccount))")
+                let result = RequestResult(
+                    method: method, eventKind: nil, clientPubkey: senderPubkey,
+                    status: "blocked", errorMessage: "Pairing limit reached (\(Account.maxClientsPerAccount))"
+                )
+                // The sender held this account's live secret: a real pairing
+                // attempt, so it is logged and told why.
+                logAndTrack(result: result, signerPubkey: signerPubkey, clientName: clientName, evenIfUnpaired: true)
                 try await sendErrorResponse(
-                    requestId: requestId, error: "Invalid or missing bunker secret",
+                    requestId: requestId,
+                    error: "Pairing limit reached. Unpair an existing client in Meshign settings.",
                     privateKey: privateKey, senderPubkeyData: senderPubkeyData,
                     senderPubkey: senderPubkey, isNip04: isNip04,
                     responseRelays: responseRelays,
                     responseRelayUrl: responseRelayUrl
                 )
                 return result
+            case .rejected(let why):
+                // Wrong, expired or someone else's secret, and not paired.
+                // No signed reply (it would name the account to a stranger,
+                // audit #7) and no activity entry (strangers must not fill
+                // the log, audit #5).
+                logger.notice("[LightSigner] Connect rejected: \(String(describing: why), privacy: .public)")
+                return RequestResult(method: method, eventKind: nil, clientPubkey: senderPubkey,
+                                     status: "blocked", errorMessage: "Invalid or missing secret",
+                                     v3Kind: v3Kind, v3Scope: v3Scope)
             }
         } else {
             // Bug E fix: scope to (current signer, sender). The legacy
@@ -357,18 +284,12 @@ enum LightSigner {
                 // The ordering race it worked around is now handled by NotificationService +
                 // ClaveApp sorting `connect` events to the front of each batch before dispatch.
                 logger.notice("[LightSigner] Rejecting unpaired client for method \(method, privacy: .public)")
-                let result = RequestResult(method: method, eventKind: eventKind, clientPubkey: senderPubkey,
-                                           status: "blocked", errorMessage: "Client not paired",
-                                           v3Kind: v3Kind, v3Scope: v3Scope)
-                logAndTrack(result: result, signerPubkey: signerPubkey, clientName: clientName)
-                try await sendErrorResponse(
-                    requestId: requestId, error: "Client not paired — send connect with valid bunker secret first",
-                    privateKey: privateKey, senderPubkeyData: senderPubkeyData,
-                    senderPubkey: senderPubkey, isNip04: isNip04,
-                    responseRelays: responseRelays,
-                    responseRelayUrl: responseRelayUrl
-                )
-                return result
+                // Same as a bad-secret connect: no signed reply (a reply
+                // signed by the account tells a stranger which npub this
+                // phone signs for, audit #7) and no activity entry (audit #5).
+                return RequestResult(method: method, eventKind: eventKind, clientPubkey: senderPubkey,
+                                     status: "blocked", errorMessage: "Client not paired",
+                                     v3Kind: v3Kind, v3Scope: v3Scope)
             }
 
             // Per-client permission enforcement
@@ -959,11 +880,102 @@ enum LightSigner {
         return ConnectMetadata(name: field("name"), url: field("url"), imageURL: field("image"))
     }
 
+    /// A client's self-chosen name, safe to show: letters, digits, spaces
+    /// and `. - _ & + ( )` only, one line, at most 40 characters; nil when
+    /// nothing is left. No quotes, check marks or other symbols, so a name
+    /// can't fake the verified look or close the "calls itself" quote
+    /// (audit #3). Combining marks are dropped too.
+    static func cleanClientName(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let extra = CharacterSet(charactersIn: " .-_&+()")
+        let allowed = CharacterSet.letters.union(.decimalDigits).union(extra)
+            .subtracting(.nonBaseCharacters)
+        var out = String.UnicodeScalarView()
+        var lastSpace = true
+        for u in raw.unicodeScalars {
+            if CharacterSet.whitespacesAndNewlines.contains(u) {
+                if !lastSpace { out.append(" "); lastSpace = true }
+            } else if allowed.contains(u) {
+                out.append(u); lastSpace = (u == " ")
+            }
+        }
+        let s = String(out).trimmingCharacters(in: .whitespaces)
+        guard !s.isEmpty else { return nil }
+        return String(s.prefix(40)).trimmingCharacters(in: .whitespaces)
+    }
+
+    enum ConnectGate: Equatable {
+        case paired(isNew: Bool)
+        case reconnected
+        case capReached
+        case rejected(SharedStorage.SecretCheck)
+    }
+
+    /// The `connect` decision, in one step under the storage lock: check the
+    /// secret, check the cap, write the pairing and rotate the secret. Two
+    /// connects racing on one secret (the door runs requests in parallel)
+    /// can't both pass, so one link pairs one client (audit #2). A pending
+    /// pre-bind (§1.1) makes the secret work for its client only.
+    static func connectGate(providedSecret: String, signer signerPubkey: String,
+                            client senderPubkey: String, metadata: ConnectMetadata,
+                            now: Date = Date()) -> ConnectGate {
+        SharedStorage.locked {
+            let isExisting = SharedStorage.getClientPermissions(signer: signerPubkey, client: senderPubkey) != nil
+            let check = SharedStorage.checkBunkerSecret(providedSecret, signer: signerPubkey,
+                                                       client: senderPubkey, now: now)
+            guard check == .accepted else {
+                // Already paired with THIS (signer, client): reconnect needs no
+                // secret. Bug E: scoped to this signer.
+                return isExisting ? .reconnected : .rejected(check)
+            }
+            if !isExisting {
+                // Per-account cap, counted inside the lock (Sprint 5a: the
+                // ConnectedClient row is written here too, so the next connect
+                // sees this one).
+                if SharedStorage.getConnectedClients(for: signerPubkey).count >= Account.maxClientsPerAccount {
+                    return .capReached
+                }
+                let ts = now.timeIntervalSince1970
+                SharedStorage.saveClientPermissions(ClientPermissions(
+                    pubkey: senderPubkey,
+                    trustLevel: .medium,
+                    kindOverrides: [:],
+                    methodPermissions: ClientPermissions.defaultMethodPermissions,
+                    name: cleanClientName(metadata.name),
+                    url: metadata.url,
+                    imageURL: metadata.imageURL,
+                    connectedAt: ts,
+                    lastSeen: ts,
+                    requestCount: 0,
+                    signerPubkeyHex: signerPubkey
+                ))
+                SharedStorage.setClientRelayUrls(
+                    pubkey: senderPubkey,
+                    relayUrls: FipsOnly.enabled ? [] : [SharedConstants.relayURL],
+                    signer: signerPubkey
+                )
+            }
+            // Re-pair keeps the user's rename (name/url/image untouched).
+            SharedStorage.rotateBunkerSecret(for: signerPubkey, now: now)
+            return .paired(isNew: !isExisting)
+        }
+    }
+
     /// `signerPubkey` is threaded from `handleRequest` so the activity entry
     /// is stamped with the right signer (Task 3 added the field; Task 4
     /// connects callers) and `touchClient` updates the correct
     /// (signer, client) row in multi-account scenarios.
-    private static func logAndTrack(result: RequestResult, signerPubkey: String, clientName: String? = nil) {
+    /// Requests from a client that isn't paired with this signer are not
+    /// logged (audit #5): the log keeps 200 entries, so a stranger's junk
+    /// would push the real signing history out. `evenIfUnpaired` is only for
+    /// a sender that proved the live secret (cap reached).
+    private static func logAndTrack(result: RequestResult, signerPubkey: String, clientName: String? = nil,
+                                    evenIfUnpaired: Bool = false) {
+        let paired = SharedStorage.getClientPermissions(signer: signerPubkey, client: result.clientPubkey) != nil
+        guard paired || evenIfUnpaired else {
+            logger.notice("[LightSigner] not logged: \(result.method, privacy: .public) from unpaired client")
+            return
+        }
         let entry = ActivityEntry(
             id: UUID().uuidString,
             method: result.method,
@@ -981,8 +993,7 @@ enum LightSigner {
             v3Scope: result.v3Scope
         )
         SharedStorage.logActivity(entry)
-        if result.clientPubkey != "unknown" && result.status != "blocked"
-            && SharedStorage.getClientPermissions(signer: signerPubkey, client: result.clientPubkey) != nil {
+        if paired && result.clientPubkey != "unknown" && result.status != "blocked" {
             SharedStorage.touchClient(pubkey: result.clientPubkey, signer: signerPubkey)
         }
     }

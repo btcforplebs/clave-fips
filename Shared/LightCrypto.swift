@@ -29,6 +29,9 @@ enum LightCrypto {
               let iv = Data(base64Encoded: parts[1]) else {
             throw LightCryptoError.invalidBase64
         }
+        // AES-CBC reads exactly 16 IV bytes: a shorter IV would make CCCrypt
+        // read past the buffer (audit #10).
+        guard iv.count == 16 else { throw LightCryptoError.invalidNonce }
 
         // NIP-04 ECDH: SHA-256 hash of the shared point x-coordinate
         let sharedKey = try getNip04SharedKey(privateKey: privateKey, publicKey: publicKey)

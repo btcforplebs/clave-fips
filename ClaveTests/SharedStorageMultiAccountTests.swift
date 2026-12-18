@@ -251,17 +251,17 @@ final class SharedStorageMultiAccountTests: XCTestCase {
         XCTAssertEqual(SharedStorage.getBunkerSecret(for: signerB), s2)
     }
 
-    func testBunkerSecret_legacyKey_seedsFirstAccountOnRead() {
-        // Defense-in-depth: simulate pre-Task-8-migration state. Legacy
-        // global secret exists; per-signer dict is empty. First signer
-        // to read inherits the legacy secret.
+    func testBunkerSecret_legacyKey_isNotInherited() {
+        // A legacy global secret has no issue time, so it may have been
+        // shared long ago: it counts as expired and is never inherited
+        // (pre-public audit #2). A fresh secret is made and kept.
         SharedConstants.sharedDefaults.set("legacyhex", forKey: SharedConstants.bunkerSecretKey)
         SharedConstants.sharedDefaults.removeObject(forKey: SharedConstants.bunkerSecretsKey)
 
         let read = SharedStorage.getBunkerSecret(for: signerA)
-        XCTAssertEqual(read, "legacyhex")
-        // Persisted; subsequent reads return same value
-        XCTAssertEqual(SharedStorage.getBunkerSecret(for: signerA), "legacyhex")
+        XCTAssertNotEqual(read, "legacyhex")
+        XCTAssertEqual(read.count, 32)
+        XCTAssertEqual(SharedStorage.getBunkerSecret(for: signerA), read)
     }
 
     // MARK: - Per-signer last-contact-set (PR #19 cross-account corruption fix)

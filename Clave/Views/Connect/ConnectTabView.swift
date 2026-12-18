@@ -100,6 +100,17 @@ struct ConnectTabView: View {
                 }
                 #endif
             }
+            .task(id: "\(signerPubkey ?? "")#\(appState.bunkerSecretsTick)") {
+                // The secret expires (SharedStorage.bunkerSecretTTL); renew the
+                // shown link when it does, so the QR on screen always works.
+                guard let signerPubkey,
+                      let expiry = SharedStorage.bunkerSecretExpiry(for: signerPubkey) else { return }
+                let wait = max(1, expiry.timeIntervalSinceNow + 1)
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { return }
+                copied = false
+                appState.bunkerSecretsTick += 1
+            }
             .sheet(isPresented: $showHelp) { ConnectHelpSheet() }
             .sheet(isPresented: $showFullQR) { QRCodeView(content: link) }
             .sheet(isPresented: $showAccountPicker) {
@@ -285,8 +296,11 @@ struct ConnectTabView: View {
     // MARK: - Actions
 
     private func copyLink() {
+        // Local only: the link holds a live secret, so it must not reach
+        // other devices through Universal Clipboard.
         UIPasteboard.general.setItems([["public.utf8-plain-text": link]],
-                                      options: [.expirationDate: Date().addingTimeInterval(120)])
+                                      options: [.expirationDate: Date().addingTimeInterval(120),
+                                                .localOnly: true])
         copied = true
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
@@ -333,15 +347,9 @@ struct PreBindLink: Equatable {
         name = Self.clean(items.first { $0.name.lowercased() == "name" }?.value)
     }
 
-    /// Printable, one line, at most 40 characters; nil when nothing is left.
-    static func clean(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        let kept = raw.unicodeScalars.filter {
-            !CharacterSet.controlCharacters.contains($0) && !CharacterSet.illegalCharacters.contains($0)
-        }
-        let s = String(String.UnicodeScalarView(kept)).trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.isEmpty ? nil : String(s.prefix(40))
-    }
+    /// Letters, digits and a little plain punctuation, one line, at most 40
+    /// characters; nil when nothing is left (`LightSigner.cleanClientName`).
+    static func clean(_ raw: String?) -> String? { LightSigner.cleanClientName(raw) }
 
     /// 'An app that calls itself "<name>"', or "An app" with no name.
     var label: String { name.map { "An app that calls itself \"\($0)\"" } ?? "An app" }
@@ -349,23 +357,18 @@ struct PreBindLink: Equatable {
 
     enum Outcome: Equatable { case allowed, alreadyAllowed, capReached }
 
-    /// Stores this client's permission for `signer` before its first
-    /// `connect`, the same row a bunker connect would write (medium trust,
-    /// default methods), plus the ConnectedClient row so it counts toward
-    /// the per-account cap. It has no relays: it reaches Meshign over FIPS.
-    /// An existing pairing is left as it is (a rename stays).
+    /// Pre-binds this client for `signer` (§1.1): a fresh secret that only
+    /// this client can use, until it expires (`SharedStorage.bunkerSecretTTL`).
+    /// Nothing is granted yet. The app still has to scan Meshign's QR and
+    /// `connect` with that secret; the pairing is made then, as for any
+    /// bunker connect. An existing pairing is left as it is.
     @discardableResult
     func allow(signer: String) -> Outcome {
-        if SharedStorage.getClientPermissions(signer: signer, client: client) != nil { return .alreadyAllowed }
-        if SharedStorage.getConnectedClients(for: signer).count >= Account.maxClientsPerAccount { return .capReached }
-        let now = Date().timeIntervalSince1970
-        SharedStorage.saveClientPermissions(ClientPermissions(
-            pubkey: client, trustLevel: .medium, kindOverrides: [:],
-            methodPermissions: ClientPermissions.defaultMethodPermissions,
-            name: name, connectedAt: now, lastSeen: now, requestCount: 0,
-            signerPubkeyHex: signer))
-        SharedStorage.setClientRelayUrls(pubkey: client, relayUrls: [], signer: signer)
-        return .allowed
+        switch SharedStorage.preBind(client: client, signer: signer) {
+        case .bound: .allowed
+        case .alreadyPaired: .alreadyAllowed
+        case .capReached: .capReached
+        }
     }
 }
 
@@ -570,7 +573,7 @@ struct ConnectReadPane: View {
                 Label(outcome == .allowed ? "Allowed" : "Already allowed", systemImage: "checkmark.circle.fill")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(NV.mint)
-                Text("Now scan Meshign's QR from that app to finish signing in over FIPS.")
+                Text("Now scan Meshign's QR from that app within 10 minutes to finish signing in over FIPS.")
                     .font(.subheadline)
                     .foregroundStyle(NV.silver.opacity(0.85))
                     .fixedSize(horizontal: false, vertical: true)
@@ -597,6 +600,7 @@ struct ConnectReadPane: View {
     private func allow(_ link: PreBindLink) {
         guard let signerPubkey else { return }
         let o = link.allow(signer: signerPubkey)
+        appState.bunkerSecretsTick += 1 // the secret was renewed for this client
         UINotificationFeedbackGenerator().notificationOccurred(o == .capReached ? .warning : .success)
         withAnimation { outcome = o }
     }

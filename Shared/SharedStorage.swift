@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import os.log
 
 private let logger = Logger(subsystem: "dev.nostr.clave", category: "storage")
@@ -31,35 +32,39 @@ enum SharedStorage {
     // MARK: - Connected Clients
 
     static func updateClient(pubkey: String, name: String?, signer signerPubkeyHex: String) {
-        var clients = getConnectedClients()
-        let now = Date().timeIntervalSince1970
-        // Match on composite (signer, client) — same client paired with
-        // multiple accounts produces distinct rows.
-        if let idx = clients.firstIndex(where: {
-            $0.signerPubkeyHex == signerPubkeyHex && $0.pubkey == pubkey
-        }) {
-            clients[idx].lastSeen = now
-            clients[idx].requestCount += 1
-            if let name, !name.isEmpty { clients[idx].name = name }
-        } else {
-            clients.append(ConnectedClient(
-                pubkey: pubkey,
-                name: name,
-                firstSeen: now,
-                lastSeen: now,
-                requestCount: 1,
-                signerPubkeyHex: signerPubkeyHex
-            ))
+        locked {
+            var clients = getConnectedClients()
+            let now = Date().timeIntervalSince1970
+            // Match on composite (signer, client) — same client paired with
+            // multiple accounts produces distinct rows.
+            if let idx = clients.firstIndex(where: {
+                $0.signerPubkeyHex == signerPubkeyHex && $0.pubkey == pubkey
+            }) {
+                clients[idx].lastSeen = now
+                clients[idx].requestCount += 1
+                if let name, !name.isEmpty { clients[idx].name = name }
+            } else {
+                clients.append(ConnectedClient(
+                    pubkey: pubkey,
+                    name: name,
+                    firstSeen: now,
+                    lastSeen: now,
+                    requestCount: 1,
+                    signerPubkeyHex: signerPubkeyHex
+                ))
+            }
+            save(clients, forKey: SharedConstants.connectedClientsKey)
+            logger.notice("[Storage] updateClient: \(pubkey.prefix(8), privacy: .public) signer=\(signerPubkeyHex.prefix(8), privacy: .public) total=\(clients.count)")
         }
-        save(clients, forKey: SharedConstants.connectedClientsKey)
-        logger.notice("[Storage] updateClient: \(pubkey.prefix(8), privacy: .public) signer=\(signerPubkeyHex.prefix(8), privacy: .public) total=\(clients.count)")
     }
 
     static func renameClient(pubkey: String, name: String?) {
-        var clients = getConnectedClients()
-        if let idx = clients.firstIndex(where: { $0.pubkey == pubkey }) {
-            clients[idx].name = name
-            save(clients, forKey: SharedConstants.connectedClientsKey)
+        locked {
+            var clients = getConnectedClients()
+            if let idx = clients.firstIndex(where: { $0.pubkey == pubkey }) {
+                clients[idx].name = name
+                save(clients, forKey: SharedConstants.connectedClientsKey)
+            }
         }
     }
 
@@ -69,30 +74,32 @@ enum SharedStorage {
     /// (Pre-L1 the field existed in `ConnectedClient` but was never
     /// populated — fixed here.)
     static func setClientRelayUrls(pubkey: String, relayUrls: [String], signer signerPubkeyHex: String) {
-        var clients = getConnectedClients()
-        let cleaned = relayUrls.filter { !$0.isEmpty }
-        // Match on composite (signer, client) — see updateClient rationale.
-        if let idx = clients.firstIndex(where: {
-            $0.signerPubkeyHex == signerPubkeyHex && $0.pubkey == pubkey
-        }) {
-            clients[idx].relayUrls = cleaned
-            save(clients, forKey: SharedConstants.connectedClientsKey)
-            logger.notice("[Storage] setClientRelayUrls: \(pubkey.prefix(8), privacy: .public) signer=\(signerPubkeyHex.prefix(8), privacy: .public) count=\(cleaned.count)")
-        } else {
-            // Client not yet known — create the entry so the relays are persisted.
-            // updateClient will be called separately when the first request comes in.
-            let now = Date().timeIntervalSince1970
-            clients.append(ConnectedClient(
-                pubkey: pubkey,
-                name: nil,
-                firstSeen: now,
-                lastSeen: now,
-                requestCount: 0,
-                relayUrls: cleaned,
-                signerPubkeyHex: signerPubkeyHex
-            ))
-            save(clients, forKey: SharedConstants.connectedClientsKey)
-            logger.notice("[Storage] setClientRelayUrls (new client): \(pubkey.prefix(8), privacy: .public) signer=\(signerPubkeyHex.prefix(8), privacy: .public) count=\(cleaned.count)")
+        locked {
+            var clients = getConnectedClients()
+            let cleaned = relayUrls.filter { !$0.isEmpty }
+            // Match on composite (signer, client) — see updateClient rationale.
+            if let idx = clients.firstIndex(where: {
+                $0.signerPubkeyHex == signerPubkeyHex && $0.pubkey == pubkey
+            }) {
+                clients[idx].relayUrls = cleaned
+                save(clients, forKey: SharedConstants.connectedClientsKey)
+                logger.notice("[Storage] setClientRelayUrls: \(pubkey.prefix(8), privacy: .public) signer=\(signerPubkeyHex.prefix(8), privacy: .public) count=\(cleaned.count)")
+            } else {
+                // Client not yet known — create the entry so the relays are persisted.
+                // updateClient will be called separately when the first request comes in.
+                let now = Date().timeIntervalSince1970
+                clients.append(ConnectedClient(
+                    pubkey: pubkey,
+                    name: nil,
+                    firstSeen: now,
+                    lastSeen: now,
+                    requestCount: 0,
+                    relayUrls: cleaned,
+                    signerPubkeyHex: signerPubkeyHex
+                ))
+                save(clients, forKey: SharedConstants.connectedClientsKey)
+                logger.notice("[Storage] setClientRelayUrls (new client): \(pubkey.prefix(8), privacy: .public) signer=\(signerPubkeyHex.prefix(8), privacy: .public) count=\(cleaned.count)")
+            }
         }
     }
 
@@ -225,36 +232,128 @@ enum SharedStorage {
     // the legacy global `bunkerSecretKey` (still readable for one-shot
     // migration via the legacy-seed branch in `getBunkerSecret(for:)`).
 
-    /// Returns the bunker secret for the signer, generating one on first
-    /// read. Defense-in-depth migration: if the per-signer dict is empty
-    /// AND a legacy global secret exists, the first signer to ask inherits
-    /// that secret. Task 8 migration also explicitly migrates the legacy
-    /// secret; this branch is the fallback if migration hasn't run yet.
-    static func getBunkerSecret(for signerPubkeyHex: String) -> String {
-        var dict = bunkerSecretsDict()
-        if let existing = dict[signerPubkeyHex], !existing.isEmpty {
-            return existing
+    /// How long a sign-in secret works after it is made. A link that was
+    /// copied, shown or pre-bound stops pairing after this, even unused.
+    static let bunkerSecretTTL: TimeInterval = 600
+
+    /// Returns the signer's current bunker secret, making a fresh one when
+    /// there is none or it has expired (`bunkerSecretTTL`). A secret with no
+    /// issue time (legacy, or the old global key) counts as expired: it is
+    /// never inherited, because it could have been shared long ago.
+    static func getBunkerSecret(for signerPubkeyHex: String, now: Date = Date()) -> String {
+        locked {
+            if let existing = bunkerSecretsDict()[signerPubkeyHex], !existing.isEmpty,
+               let at = bunkerSecretIssuedDict()[signerPubkeyHex],
+               now.timeIntervalSince1970 - at < bunkerSecretTTL, at <= now.timeIntervalSince1970 + 60 {
+                return existing
+            }
+            return rotateBunkerSecret(for: signerPubkeyHex, now: now)
         }
-        if dict.isEmpty,
-           let legacy = defaults.string(forKey: SharedConstants.bunkerSecretKey),
-           !legacy.isEmpty {
-            dict[signerPubkeyHex] = legacy
-            saveBunkerSecretsDict(dict)
-            return legacy
-        }
-        let secret = generateRandomHex(16)
-        dict[signerPubkeyHex] = secret
-        saveBunkerSecretsDict(dict)
-        return secret
     }
 
+    /// When the signer's current secret stops working; nil when it has none.
+    static func bunkerSecretExpiry(for signerPubkeyHex: String) -> Date? {
+        guard let at = bunkerSecretIssuedDict()[signerPubkeyHex] else { return nil }
+        return Date(timeIntervalSince1970: at + bunkerSecretTTL)
+    }
+
+    /// A new secret for the signer, valid for `bunkerSecretTTL`. Drops any
+    /// pre-bind tied to the old one.
     @discardableResult
-    static func rotateBunkerSecret(for signerPubkeyHex: String) -> String {
-        var dict = bunkerSecretsDict()
-        let secret = generateRandomHex(16)
-        dict[signerPubkeyHex] = secret
-        saveBunkerSecretsDict(dict)
-        return secret
+    static func rotateBunkerSecret(for signerPubkeyHex: String, now: Date = Date()) -> String {
+        locked {
+            var dict = bunkerSecretsDict()
+            var issued = bunkerSecretIssuedDict()
+            let secret = generateRandomHex(16)
+            dict[signerPubkeyHex] = secret
+            issued[signerPubkeyHex] = now.timeIntervalSince1970
+            saveBunkerSecretsDict(dict)
+            save(issued, forKey: bunkerSecretIssuedKey)
+            var binds = preBindsDict()
+            if binds.removeValue(forKey: signerPubkeyHex) != nil { save(binds, forKey: preBindsKey) }
+            return secret
+        }
+    }
+
+    enum SecretCheck: Equatable { case accepted, invalid, expired, boundToOtherClient }
+
+    /// Checks a `connect` secret from `client` without using it up. Call it
+    /// inside `locked` together with the pairing write and
+    /// `rotateBunkerSecret`, so two connects can't both pass on one secret.
+    static func checkBunkerSecret(_ provided: String, signer signerPubkeyHex: String,
+                                  client clientPubkey: String, now: Date = Date()) -> SecretCheck {
+        locked {
+            guard !provided.isEmpty,
+                  let current = bunkerSecretsDict()[signerPubkeyHex], !current.isEmpty,
+                  constantTimeEqual(provided, current) else { return .invalid }
+            guard let at = bunkerSecretIssuedDict()[signerPubkeyHex],
+                  now.timeIntervalSince1970 - at < bunkerSecretTTL else { return .expired }
+            if let bind = preBindsDict()[signerPubkeyHex], bind.secret == current,
+               bind.expiresAt > now.timeIntervalSince1970, bind.client != clientPubkey.lowercased() {
+                return .boundToOtherClient
+            }
+            return .accepted
+        }
+    }
+
+    private static func constantTimeEqual(_ a: String, _ b: String) -> Bool {
+        let x = Array(a.utf8), y = Array(b.utf8)
+        guard x.count == y.count else { return false }
+        var diff: UInt8 = 0
+        for i in 0..<x.count { diff |= x[i] ^ y[i] }
+        return diff == 0
+    }
+
+    // MARK: - Pre-bind (spec §1.1)
+    //
+    // Scan/Paste of `meshign://connect?client=<hex>` stores a PENDING bind,
+    // not a pairing: {client, secret, expiry}. The signer's secret is fresh
+    // and works for that client only until it expires; the client still has
+    // to `connect` with it. Nothing is granted before that connect.
+
+    struct PreBind: Codable, Equatable {
+        let client: String
+        let secret: String
+        let expiresAt: Double
+    }
+
+    enum PreBindOutcome: Equatable { case bound, alreadyPaired, capReached }
+
+    private static let preBindsKey = "fipsPreBinds"
+    private static let bunkerSecretIssuedKey = "bunkerSecretsIssuedAt"
+
+    /// Binds a fresh secret to `client` for `signer`. Returns the secret in
+    /// the outcome's link via `getBunkerSecret` (same value until it expires).
+    @discardableResult
+    static func preBind(client clientPubkey: String, signer signerPubkeyHex: String,
+                        now: Date = Date()) -> PreBindOutcome {
+        locked {
+            let client = clientPubkey.lowercased()
+            if getClientPermissions(signer: signerPubkeyHex, client: client) != nil { return .alreadyPaired }
+            if getConnectedClients(for: signerPubkeyHex).count >= Account.maxClientsPerAccount { return .capReached }
+            let secret = rotateBunkerSecret(for: signerPubkeyHex, now: now)
+            var binds = preBindsDict()
+            binds[signerPubkeyHex] = PreBind(client: client, secret: secret,
+                                             expiresAt: now.timeIntervalSince1970 + bunkerSecretTTL)
+            save(binds, forKey: preBindsKey)
+            return .bound
+        }
+    }
+
+    /// The signer's live pre-bind, if one is pending and not expired.
+    static func pendingPreBind(for signerPubkeyHex: String, now: Date = Date()) -> PreBind? {
+        guard let bind = preBindsDict()[signerPubkeyHex],
+              bind.expiresAt > now.timeIntervalSince1970,
+              bind.secret == bunkerSecretsDict()[signerPubkeyHex] else { return nil }
+        return bind
+    }
+
+    private static func preBindsDict() -> [String: PreBind] {
+        load(forKey: preBindsKey) ?? [:]
+    }
+
+    private static func bunkerSecretIssuedDict() -> [String: Double] {
+        load(forKey: bunkerSecretIssuedKey) ?? [:]
     }
 
     private static func bunkerSecretsDict() -> [String: String] {
@@ -311,16 +410,18 @@ enum SharedStorage {
     /// — empty signer matches empty signer). Without composite matching,
     /// the same client paired with two signers would clobber across.
     static func saveClientPermissions(_ permissions: ClientPermissions) {
-        var all = getClientPermissions()
-        if let idx = all.firstIndex(where: {
-            $0.signerPubkeyHex == permissions.signerPubkeyHex && $0.pubkey == permissions.pubkey
-        }) {
-            all[idx] = permissions
-        } else {
-            all.append(permissions)
+        locked {
+            var all = getClientPermissions()
+            if let idx = all.firstIndex(where: {
+                $0.signerPubkeyHex == permissions.signerPubkeyHex && $0.pubkey == permissions.pubkey
+            }) {
+                all[idx] = permissions
+            } else {
+                all.append(permissions)
+            }
+            save(all, forKey: SharedConstants.clientPermissionsKey)
+            logger.notice("[Storage] saveClientPermissions: signer=\(permissions.signerPubkeyHex.prefix(8), privacy: .public) client=\(permissions.pubkey.prefix(8), privacy: .public) trust=\(permissions.trustLevel.rawValue, privacy: .public)")
         }
-        save(all, forKey: SharedConstants.clientPermissionsKey)
-        logger.notice("[Storage] saveClientPermissions: signer=\(permissions.signerPubkeyHex.prefix(8), privacy: .public) client=\(permissions.pubkey.prefix(8), privacy: .public) trust=\(permissions.trustLevel.rawValue, privacy: .public)")
     }
 
     /// Scoped variant — removes ONE specific (signer, client) pair without
@@ -328,20 +429,22 @@ enum SharedStorage {
     /// pre-Task-4 single-arg `removeClientPermissions(for: pubkey)` which
     /// would clobber across signers.
     static func removeClientPermissions(signer signerPubkeyHex: String, client clientPubkey: String) {
-        var all = getClientPermissions()
-        all.removeAll {
-            $0.signerPubkeyHex == signerPubkeyHex && $0.pubkey == clientPubkey
+        locked {
+            var all = getClientPermissions()
+            all.removeAll {
+                $0.signerPubkeyHex == signerPubkeyHex && $0.pubkey == clientPubkey
+            }
+            save(all, forKey: SharedConstants.clientPermissionsKey)
+            // Also remove the corresponding ConnectedClient row (legacy parity
+            // with pre-Task-4 `unpairClient(_:)`, scoped here to the matching
+            // signer).
+            var clients = getConnectedClients()
+            clients.removeAll {
+                $0.signerPubkeyHex == signerPubkeyHex && $0.pubkey == clientPubkey
+            }
+            save(clients, forKey: SharedConstants.connectedClientsKey)
+            logger.notice("[Storage] removeClientPermissions: signer=\(signerPubkeyHex.prefix(8), privacy: .public) client=\(clientPubkey.prefix(8), privacy: .public)")
         }
-        save(all, forKey: SharedConstants.clientPermissionsKey)
-        // Also remove the corresponding ConnectedClient row (legacy parity
-        // with pre-Task-4 `unpairClient(_:)`, scoped here to the matching
-        // signer).
-        var clients = getConnectedClients()
-        clients.removeAll {
-            $0.signerPubkeyHex == signerPubkeyHex && $0.pubkey == clientPubkey
-        }
-        save(clients, forKey: SharedConstants.connectedClientsKey)
-        logger.notice("[Storage] removeClientPermissions: signer=\(signerPubkeyHex.prefix(8), privacy: .public) client=\(clientPubkey.prefix(8), privacy: .public)")
     }
 
     /// Clear all of a single signer's ClientPermissions and ConnectedClient
@@ -350,17 +453,19 @@ enum SharedStorage {
     /// multi-account `deleteAccount` (Task 5) MUST NOT call the global
     /// variant; it calls this scoped form instead.
     static func unpairAllClients(for signerPubkeyHex: String) {
-        var perms = getClientPermissions()
-        let beforeP = perms.count
-        perms.removeAll { $0.signerPubkeyHex == signerPubkeyHex }
-        save(perms, forKey: SharedConstants.clientPermissionsKey)
+        locked {
+            var perms = getClientPermissions()
+            let beforeP = perms.count
+            perms.removeAll { $0.signerPubkeyHex == signerPubkeyHex }
+            save(perms, forKey: SharedConstants.clientPermissionsKey)
 
-        var clients = getConnectedClients()
-        let beforeC = clients.count
-        clients.removeAll { $0.signerPubkeyHex == signerPubkeyHex }
-        save(clients, forKey: SharedConstants.connectedClientsKey)
+            var clients = getConnectedClients()
+            let beforeC = clients.count
+            clients.removeAll { $0.signerPubkeyHex == signerPubkeyHex }
+            save(clients, forKey: SharedConstants.connectedClientsKey)
 
-        logger.notice("[Storage] unpairAllClients(for: \(signerPubkeyHex.prefix(8), privacy: .public)) perms=\(beforeP)→\(perms.count) clients=\(beforeC)→\(clients.count)")
+            logger.notice("[Storage] unpairAllClients(for: \(signerPubkeyHex.prefix(8), privacy: .public)) perms=\(beforeP)→\(perms.count) clients=\(beforeC)→\(clients.count)")
+        }
     }
 
     // MARK: - NIP-44 v3 permissions schema migration
@@ -473,11 +578,17 @@ enum SharedStorage {
     /// could touch the wrong signer's row in multi-account scenarios.
     /// Caller (LightSigner.swift:564) derives the signer from
     /// `LightEvent.pubkeyHex(from: privateKey)` once per request.
+    ///
+    /// Runs under `locked`, the same lock unpair takes, so it re-reads the
+    /// list inside the lock: a touch from the tunnel can't write back a row
+    /// the app removed a moment before (audit #4).
     static func touchClient(pubkey: String, signer signerPubkeyHex: String) {
-        guard var perms = getClientPermissions(signer: signerPubkeyHex, client: pubkey) else { return }
-        perms.lastSeen = Date().timeIntervalSince1970
-        perms.requestCount += 1
-        saveClientPermissions(perms)
+        locked {
+            guard var perms = getClientPermissions(signer: signerPubkeyHex, client: pubkey) else { return }
+            perms.lastSeen = Date().timeIntervalSince1970
+            perms.requestCount += 1
+            saveClientPermissions(perms)
+        }
     }
 
     // MARK: - Last contact-list snapshot (kind:3 diff, per-signer)
@@ -646,6 +757,113 @@ enum SharedStorage {
     private static func postPendingRequestsUpdated() {
         NotificationCenter.default.post(name: .pendingRequestsUpdated, object: nil)
     }
+
+    // MARK: - Cross-process lock
+    //
+    // The signer's lists live in the Keychain and are read, changed and
+    // written whole. Two processes write them: the FIPS Node tunnel (the
+    // door) and this app (unpair, pre-bind, new secret). An NSLock covers
+    // one process only, so a touch in the tunnel could write back a row the
+    // app had just removed. `locked` adds a lock item in the shared Keychain
+    // group: SecItemAdd is atomic, so only one process holds it. A holder
+    // that died leaves it behind, so a lock older than `lockStaleAfter` is
+    // broken. If the Keychain can't be used at all, the body still runs
+    // under the in-process lock (never deadlock the signer).
+
+    static let lockStaleAfter: TimeInterval = 3
+    private static let lockService = "dev.nostr.clavefips.lock"
+    private static let lockAccount = "storage"
+    private static let processLock = NSRecursiveLock()
+    nonisolated(unsafe) private static var lockDepth = 0       // under processLock
+    nonisolated(unsafe) private static var lockToken: Data?     // under processLock
+
+    /// Runs `body` while holding the storage lock in this process and in
+    /// every other process that shares the Keychain group. Re-entrant.
+    static func locked<T>(_ body: () throws -> T) rethrows -> T {
+        processLock.lock()
+        defer { processLock.unlock() }
+        if lockDepth == 0 { lockToken = acquireKeychainLock() }
+        lockDepth += 1
+        defer {
+            lockDepth -= 1
+            if lockDepth == 0, let t = lockToken { releaseKeychainLock(t); lockToken = nil }
+        }
+        return try body()
+    }
+
+    private static func lockQuery() -> [String: Any] {
+        var q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: lockService,
+            kSecAttrAccount as String: lockAccount,
+        ]
+        if let g = SharedKV.accessGroup { q[kSecAttrAccessGroup as String] = g }
+        return q
+    }
+
+    /// The lock item's value: 8 bytes of time (ms since 1970) + 16 random.
+    private static func acquireKeychainLock() -> Data? {
+        var rnd = [UInt8](repeating: 0, count: 16)
+        _ = SecRandomCopyBytes(kSecRandomDefault, 16, &rnd)
+        let deadline = Date().addingTimeInterval(lockStaleAfter * 2)
+        while true {
+            var ms = UInt64(Date().timeIntervalSince1970 * 1000).bigEndian
+            let token = Data(bytes: &ms, count: 8) + Data(rnd)
+            var add = lockQuery()
+            add[kSecValueData as String] = token
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            let st = SecItemAdd(add as CFDictionary, nil)
+            if st == errSecSuccess { return token }
+            guard st == errSecDuplicateItem else {
+                logger.error("[Storage] lock unavailable (\(st)); in-process lock only")
+                return nil
+            }
+            if let held = readLockItem(), held.count >= 8 {
+                let heldMs = held.prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+                let age = Date().timeIntervalSince1970 - Double(heldMs) / 1000
+                if age > lockStaleAfter || age < -lockStaleAfter {
+                    logger.notice("[Storage] breaking stale lock (age \(age, format: .fixed(precision: 1))s)")
+                    SecItemDelete(lockQuery() as CFDictionary)
+                    continue
+                }
+            }
+            if Date() > deadline {
+                logger.error("[Storage] lock wait timed out; in-process lock only")
+                return nil
+            }
+            usleep(2_000)
+        }
+    }
+
+    private static func readLockItem() -> Data? {
+        var q = lockQuery()
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess else { return nil }
+        return out as? Data
+    }
+
+    /// Removes the lock item only if it is still ours (it may have been
+    /// broken as stale and taken by another process).
+    private static func releaseKeychainLock(_ token: Data) {
+        guard readLockItem() == token else { return }
+        SecItemDelete(lockQuery() as CFDictionary)
+    }
+
+    #if DEBUG
+    /// Tests: plant a lock item as another process would.
+    static func _plantLockForTesting(ageSeconds: TimeInterval) {
+        SecItemDelete(lockQuery() as CFDictionary)
+        var ms = UInt64((Date().timeIntervalSince1970 - ageSeconds) * 1000).bigEndian
+        var add = lockQuery()
+        add[kSecValueData as String] = Data(bytes: &ms, count: 8) + Data(repeating: 7, count: 16)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(add as CFDictionary, nil)
+    }
+    static func _removeLockForTesting() { SecItemDelete(lockQuery() as CFDictionary) }
+    static var _lockItemExistsForTesting: Bool { readLockItem() != nil }
+    #endif
 
     // MARK: - Helpers
 

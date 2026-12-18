@@ -118,6 +118,21 @@ struct ExportKeySheet: View {
         .snapshotProtected()
     }
 
+    static let noPasscodeMessage = "Set a passcode on this iPhone to see your secret key. Without one, anyone holding the phone could read it."
+
+    enum RevealResult: Equatable { case key(String?), refused(String) }
+
+    /// The Export gate. The key is read only after Face ID, Touch ID or the
+    /// device passcode succeeds. With none of them set up there is nothing
+    /// to prove the holder is the owner, so it is refused and never read.
+    static func runGate(canAuthenticate: Bool,
+                        evaluate: (@escaping (Bool, String?) -> Void) -> Void,
+                        load: @escaping () -> String?,
+                        finish: @escaping (RevealResult) -> Void) {
+        guard canAuthenticate else { finish(.refused(noPasscodeMessage)); return }
+        evaluate { ok, err in finish(ok ? .key(load()) : .refused(err ?? "Authentication failed")) }
+    }
+
     private func authenticate() {
         let context = LAContext()
         var error: NSError?
@@ -129,23 +144,21 @@ struct ExportKeySheet: View {
 
         // Delay to avoid crashing during sheet presentation animation
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            if context.canEvaluatePolicy(policy, error: nil) {
-                context.evaluatePolicy(
-                    policy,
-                    localizedReason: "Authenticate to view your secret key"
-                ) { success, authenticationError in
-                    DispatchQueue.main.async {
-                        if success {
-                            nsec = ExportKeySheet.loadCurrentNsec()
-                        } else {
-                            authError = authenticationError?.localizedDescription ?? "Authentication failed"
-                        }
+            ExportKeySheet.runGate(
+                canAuthenticate: context.canEvaluatePolicy(policy, error: nil),
+                evaluate: { done in
+                    context.evaluatePolicy(policy, localizedReason: "Authenticate to view your secret key") { ok, err in
+                        let why = err?.localizedDescription
+                        DispatchQueue.main.async { done(ok, why) }
                     }
-                }
-            } else {
-                // No authentication available at all — show key directly
-                nsec = ExportKeySheet.loadCurrentNsec()
-            }
+                },
+                load: { ExportKeySheet.loadCurrentNsec() },
+                finish: { result in
+                    switch result {
+                    case .key(let k): nsec = k
+                    case .refused(let why): authError = why
+                    }
+                })
         }
     }
 }

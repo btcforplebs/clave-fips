@@ -2,8 +2,8 @@ import XCTest
 @testable import Clave
 
 /// Connect › Scan / Paste: the spec's pre-bind link (§1.1,
-/// `meshign://connect?client=<hex>`) is the one code accepted. Allow stores
-/// that client's permission; relay links and junk are refused.
+/// `meshign://connect?client=<hex>`) is the one code accepted. Allow binds
+/// the secret to that client (pending, no grant); relay links and junk are refused.
 final class ConnectPreBindTests: XCTestCase {
 
     let signer = String(repeating: "ab", count: 32)
@@ -13,7 +13,8 @@ final class ConnectPreBindTests: XCTestCase {
     override func tearDown() { wipe(); super.tearDown() }
 
     private func wipe() {
-        for k in [SharedConstants.connectedClientsKey, SharedConstants.clientPermissionsKey] {
+        for k in [SharedConstants.connectedClientsKey, SharedConstants.clientPermissionsKey,
+                  SharedConstants.bunkerSecretsKey, "bunkerSecretsIssuedAt", "fipsPreBinds"] {
             SharedConstants.sharedDefaults.removeObject(forKey: k)
         }
     }
@@ -29,29 +30,32 @@ final class ConnectPreBindTests: XCTestCase {
         XCTAssertEqual(link.label, "An app that calls itself \"Nostr Vault\"")
 
         // Nothing is stored before Allow.
-        XCTAssertNil(SharedStorage.getClientPermissions(signer: signer, client: client))
+        XCTAssertNil(SharedStorage.pendingPreBind(for: signer))
 
+        // Allow pre-binds (§1.1): a pending {client, secret, expiry}, no grant.
         XCTAssertEqual(link.allow(signer: signer), .allowed)
-        let perms = try XCTUnwrap(SharedStorage.getClientPermissions(signer: signer, client: client))
-        XCTAssertEqual(perms.trustLevel, .medium)
-        XCTAssertEqual(perms.methodPermissions, ClientPermissions.defaultMethodPermissions)
-        XCTAssertEqual(perms.name, "Nostr Vault")
-        let row = try XCTUnwrap(SharedStorage.getConnectedClients(for: signer).first { $0.pubkey == client })
-        XCTAssertEqual(row.relayUrls, [], "a pre-bound client reaches Meshign over FIPS, never relays")
+        XCTAssertNil(SharedStorage.getClientPermissions(signer: signer, client: client),
+                     "no permission until that client connects with the secret")
+        let bind = try XCTUnwrap(SharedStorage.pendingPreBind(for: signer))
+        XCTAssertEqual(bind.client, client)
+        XCTAssertEqual(bind.secret, SharedStorage.getBunkerSecret(for: signer))
 
         // Only for that signer: another account is not bound.
-        XCTAssertNil(SharedStorage.getClientPermissions(signer: String(repeating: "cd", count: 32), client: client))
+        XCTAssertNil(SharedStorage.pendingPreBind(for: String(repeating: "cd", count: 32)))
     }
 
-    func testSecondAllowKeepsExistingRow() throws {
-        let link = try XCTUnwrap(PreBindLink("meshign://connect?client=\(client)&name=First"))
-        XCTAssertEqual(link.allow(signer: signer), .allowed)
+    func testAllowKeepsExistingPairing() throws {
+        let secret = SharedStorage.getBunkerSecret(for: signer)
+        XCTAssertEqual(LightSigner.connectGate(providedSecret: secret, signer: signer, client: client,
+                                               metadata: .init(name: "First", url: nil, imageURL: nil)),
+                       .paired(isNew: true))
         var perms = try XCTUnwrap(SharedStorage.getClientPermissions(signer: signer, client: client))
         perms.name = "Renamed"
         SharedStorage.saveClientPermissions(perms)
 
         let again = try XCTUnwrap(PreBindLink("meshign://connect?client=\(client)&name=Other"))
         XCTAssertEqual(again.allow(signer: signer), .alreadyAllowed)
+        XCTAssertNil(SharedStorage.pendingPreBind(for: signer))
         XCTAssertEqual(SharedStorage.getClientPermissions(signer: signer, client: client)?.name, "Renamed")
         XCTAssertEqual(SharedStorage.getConnectedClients(for: signer).count, 1)
     }
@@ -63,6 +67,7 @@ final class ConnectPreBindTests: XCTestCase {
         let link = try XCTUnwrap(PreBindLink("meshign://connect?client=\(client)"))
         XCTAssertEqual(link.allow(signer: signer), .capReached)
         XCTAssertNil(SharedStorage.getClientPermissions(signer: signer, client: client))
+        XCTAssertNil(SharedStorage.pendingPreBind(for: signer))
         XCTAssertEqual(link.label, "An app")
     }
 
