@@ -11,6 +11,11 @@ struct ContentView: View {
                 OnboardingView()
             }
         }
+        .sheet(item: $appState.pendingConnectHandoff) { handoff in
+            ConnectHandoffSheet(handoff: handoff)
+                .environment(appState)
+                .preferredColorScheme(.dark)
+        }
         .environment(appState)
         // Night Vault is a dark look throughout.
         .preferredColorScheme(.dark)

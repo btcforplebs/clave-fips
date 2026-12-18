@@ -196,6 +196,10 @@ final class AppState {
     /// accounts. HomeView observes this to present ConnectAccountPicker.
     var pendingDeeplinkAccountChoice: NostrConnectParser.ParsedURI?
 
+    /// Set when a `meshign://connect…&return=nostrvault://signer` handoff
+    /// arrives (spec §1.1). ContentView presents ConnectHandoffSheet.
+    var pendingConnectHandoff: ConnectHandoff?
+
     /// Persisted single-slot stash for a connect URI that arrived while the
     /// device had zero accounts (brand-new-user "Sign in with Clave" path).
     /// Promoted into `pendingNostrconnectURI` when an account is created.
