@@ -25,6 +25,26 @@ private let logger = Logger(subsystem: "dev.nostr.clave", category: "fips-door")
 /// When every slot is taken, `reservedSlots` more stay for paired clients:
 /// a connection in one is kept only if its first EVENT proves a paired
 /// client (audit round 2, S6).
+/// One connection's transport: a websocket on the loopback door, or a mesh
+/// stream FIPS Node holds while Meshign sleeps (locked signing). The door
+/// sends whole NIP-01 messages (JSON text) and closes; it never reads here.
+nonisolated protocol DoorLink: AnyObject {
+    func send(_ text: Data)
+    func close()
+}
+
+/// The loopback websocket door's link.
+nonisolated final class WebSocketDoorLink: DoorLink {
+    let nw: NWConnection
+    init(_ nw: NWConnection) { self.nw = nw }
+    func send(_ text: Data) {
+        let meta = NWProtocolWebSocket.Metadata(opcode: .text)
+        let ctx = NWConnection.ContentContext(identifier: "nip01", metadata: [meta])
+        nw.send(content: text, contentContext: ctx, isComplete: true, completion: .contentProcessed { _ in })
+    }
+    func close() { nw.cancel() }
+}
+
 nonisolated final class FipsBunkerDoor: @unchecked Sendable {
     static let shared = FipsBunkerDoor()
 
@@ -75,7 +95,7 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
     private(set) var requestsTaken = 0
 
     private final class Conn {
-        let nw: NWConnection
+        let link: DoorLink
         let opened = Date()
         var subs: [String: [[String: Any]]] = [:]
         /// Client pubkeys this connection sent a verified, fresh request from.
@@ -93,7 +113,7 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         /// EVENTs that came while `deciding`: run once the first proves a
         /// paired client, dropped with the connection if it doesn't.
         var waiting: [[String: Any]] = []
-        init(_ nw: NWConnection, reserve: Bool) { self.nw = nw; self.reserve = reserve }
+        init(_ link: DoorLink, reserve: Bool) { self.link = link; self.reserve = reserve }
     }
 
     var port: UInt16 { queue.sync { boundPort } }
@@ -141,7 +161,7 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         queue.sync {
             listener?.cancel()
             listener = nil
-            for c in conns.values { c.nw.cancel() }
+            for c in conns.values { c.link.close() }
             conns.removeAll()
             held.removeAll()
             boundPort = 0
@@ -152,6 +172,24 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
     // MARK: - Connections (on `queue`)
 
     private func accept(_ nw: NWConnection) {
+        guard let c = admit(WebSocketDoorLink(nw)) else { return }
+        nw.stateUpdateHandler = { [weak self, weak c] state in
+            guard let self, let c else { return }
+            switch state {
+            case .failed, .cancelled: self.conns[ObjectIdentifier(c)] = nil
+            default: break
+            }
+        }
+        nw.start(queue: queue)
+        receive(c, nw)
+        // A (re)connecting client: replies approved in the app may be
+        // waiting in the outbox if a signal was missed.
+        Self.onConnect?()
+    }
+
+    /// On `queue`. The room rules and the prove-by deadline, for any link.
+    /// Nil when there is no room (the link is closed).
+    private func admit(_ link: DoorLink) -> Conn? {
         let open = Array(conns)
         var reserve = false
         switch Self.room(open.map { (paired: $0.value.paired, opened: $0.value.opened, reserve: $0.value.reserve) }, now: Date()) {
@@ -161,51 +199,71 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
             reserve = true
         case .refuse:
             logger.warning("[door] full of proven or new connections, refusing one")
-            nw.cancel()
-            return
+            link.close()
+            return nil
         case .evict(let i):
             logger.notice("[door] full, closing the oldest unproven connection")
             conns[open[i].key] = nil
-            open[i].value.nw.cancel()
+            open[i].value.link.close()
         }
-        let c = Conn(nw, reserve: reserve)
+        let c = Conn(link, reserve: reserve)
         conns[ObjectIdentifier(c)] = c
         queue.asyncAfter(deadline: .now() + (reserve ? Self.reserveProveWithin : Self.proveWithin)) { [weak self, weak c] in
             guard let self, let c, !c.paired, self.conns[ObjectIdentifier(c)] != nil else { return }
             self.conns[ObjectIdentifier(c)] = nil
-            c.nw.cancel()
+            c.link.close()
         }
-        nw.stateUpdateHandler = { [weak self, weak c] state in
-            guard let self, let c else { return }
-            switch state {
-            case .failed, .cancelled: self.conns[ObjectIdentifier(c)] = nil
-            default: break
-            }
-        }
-        nw.start(queue: queue)
-        receive(c)
-        // A (re)connecting client: replies approved in the app may be
-        // waiting in the outbox if a signal was missed.
-        Self.onConnect?()
+        return c
     }
 
     /// Called on each accepted connection (the host flushes `FipsOutbox`).
     nonisolated(unsafe) static var onConnect: (@Sendable () -> Void)?
 
-    private func receive(_ c: Conn) {
-        c.nw.receiveMessage { [weak self, weak c] data, _, _, error in
+    private func receive(_ c: Conn, _ nw: NWConnection) {
+        nw.receiveMessage { [weak self, weak c] data, _, _, error in
             guard let self, let c else { return }
             if let data, !data.isEmpty { self.handle(data, from: c) }
-            if error == nil, self.conns[ObjectIdentifier(c)] != nil { self.receive(c) }
-            else { c.nw.cancel(); self.conns[ObjectIdentifier(c)] = nil }
+            if error == nil, self.conns[ObjectIdentifier(c)] != nil { self.receive(c, nw) }
+            else { c.link.close(); self.conns[ObjectIdentifier(c)] = nil }
         }
     }
 
     private func send(_ msg: [Any], to c: Conn) {
         guard let data = try? JSONSerialization.data(withJSONObject: msg, options: [.withoutEscapingSlashes]) else { return }
-        let meta = NWProtocolWebSocket.Metadata(opcode: .text)
-        let ctx = NWConnection.ContentContext(identifier: "nip01", metadata: [meta])
-        c.nw.send(content: data, contentContext: ctx, isComplete: true, completion: .contentProcessed { _ in })
+        c.link.send(data)
+    }
+
+    // MARK: - Parked connections (locked signing)
+    //
+    // A client's mesh stream that FIPS Node holds for Meshign while it sleeps
+    // (`LockedSign`). Its NIP-01 text arrives in frames, not on a socket; the
+    // door applies exactly the rules a websocket connection gets: room,
+    // prove-by deadline, verify, paired checks, caps.
+
+    /// Opens a parked connection. Nil when the door has no room for it (the
+    /// link was closed).
+    func attachParked(_ link: DoorLink) -> ObjectIdentifier? {
+        queue.sync {
+            guard let c = admit(link) else { return nil }
+            Self.onConnect?()
+            return ObjectIdentifier(c)
+        }
+    }
+
+    /// One NIP-01 message (text) from a parked connection.
+    func receiveParked(_ data: Data, on id: ObjectIdentifier) {
+        queue.async { [weak self] in
+            guard let self, let c = self.conns[id] else { return }
+            guard data.count <= Self.maxMessageBytes else {
+                self.send(["NOTICE", "invalid: message too large"], to: c); return
+            }
+            self.handle(data, from: c)
+        }
+    }
+
+    /// The node closed a parked connection.
+    func detachParked(_ id: ObjectIdentifier) {
+        queue.async { [weak self] in self?.conns[id] = nil }
     }
 
     private func handle(_ data: Data, from c: Conn) {
@@ -376,7 +434,7 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         c.waiting = []
         logger.notice("[door] reserved slot: first request not from a paired client, closing")
         conns[ObjectIdentifier(c)] = nil
-        c.nw.cancel()
+        c.link.close()
     }
 
     /// Whether `account` is an account on this phone (one Keychain read).

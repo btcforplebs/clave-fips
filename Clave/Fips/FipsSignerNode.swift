@@ -39,7 +39,7 @@ final class FipsSignerNode {
     func start() async {
         if !wired {
             wired = true
-            FipsResponseRoute.setDeliver { FipsOutbox.post($0) }
+            if !LockedSign.shared.doorWired { FipsResponseRoute.setDeliver { FipsOutbox.post($0) } }
             SharedSignal.observe(SharedSignal.pending) {
                 Task { @MainActor in
                     NotificationCenter.default.post(name: .pendingRequestsUpdated, object: nil)
@@ -205,7 +205,7 @@ nonisolated enum FipsNodeBridge {
         return out
     }
 
-    private static func ask(_ data: Data, timeout: TimeInterval) -> Data? {
+    static func ask(_ data: Data, timeout: TimeInterval) -> Data? {
         let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
         guard fd >= 0 else { return nil }
         defer { close(fd) }

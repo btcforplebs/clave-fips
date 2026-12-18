@@ -1,0 +1,296 @@
+import Foundation
+import Observation
+import UIKit
+import os.log
+
+private let logger = Logger(subsystem: "dev.nostr.clave", category: "locked-sign")
+
+/// "Sign while locked": Meshign runs the FIPS door itself and FIPS Node only
+/// parks requests for it while it sleeps (PLANS/MESHIGN_LOCKED_SIGN_BUILD_PLAN
+/// _2026_12_18.md). The key never leaves Meshign; the node routes bytes.
+///
+/// OFF by default. While FIPS Node still runs the signer in its tunnel (until
+/// step F2) it doesn't answer `park.register`, so this stays `.unsupported`
+/// even when switched on, and the tunnel's door keeps signing as today.
+@MainActor
+@Observable
+final class LockedSign {
+    static let shared = LockedSign()
+
+    static let enabledKey = "lockedSign.enabled"
+    static let appName = "meshign"
+
+    enum State: Equatable {
+        case off
+        /// FIPS Node doesn't have the parked service yet.
+        case unsupported
+        case ready(parked: Int)
+        case failed(String)
+    }
+
+    private(set) var state: State = .off
+    private(set) var lastWake: Date?
+    private(set) var signedSinceLaunch = 0
+
+    var isEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.enabledKey) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.enabledKey)
+            if newValue { Task { await foreground() } } else { turnOff() }
+        }
+    }
+
+    @ObservationIgnored private var registration: ParkWire.Registration?
+    @ObservationIgnored private lazy var slots = URLSessionWakeSlots(owner: self)
+    @ObservationIgnored private lazy var pool = WakePool(slots: slots)
+    @ObservationIgnored private let line = LiveLine()
+    @ObservationIgnored private var ledger = FrameLedger()
+    @ObservationIgnored private var links: [String: ParkedLink] = [:]
+    @ObservationIgnored private var handlers: [String: () -> Void] = [:]
+
+    private init() {
+        line.onLines = { [weak self] d in self?.take(ParkWire.parse(d)) }
+        line.onClosed = { [weak self] in self?.linesClosed() }
+    }
+
+    // MARK: - App events
+
+    /// On launch and each time Meshign comes to the foreground.
+    func foreground() async {
+        guard isEnabled else { state = .off; return }
+        guard let reg = await register() else { return }
+        useDoor()
+        line.open(reg)
+        line.foregrounded()
+        pool.refill(foreground: true) { [weak self] have, added in
+            self?.state = .ready(parked: have + added)
+        }
+    }
+
+    /// `handleEventsForBackgroundURLSession`: iOS woke or relaunched Meshign
+    /// because the node answered a parked download.
+    func backgroundEvents(_ identifier: String, completion: @escaping () -> Void) {
+        handlers[identifier] = completion
+        slots.attach(identifier)
+    }
+
+    func sessionEventsDone(_ identifier: String) {
+        handlers.removeValue(forKey: identifier)?()
+    }
+
+    /// A parked download came back with the node's queue.
+    func woke(body: Data) {
+        guard isEnabled, let reg = registration ?? Self.savedRegistration else {
+            logger.notice("[wake] answered download, but locked signing is off")
+            return
+        }
+        registration = reg
+        lastWake = Date()
+        useDoor()
+        // The live line first: what comes next arrives on it, not as a wake.
+        line.open(reg)
+        take(ParkWire.parse(body))
+        pool.refill(foreground: UIApplication.shared.applicationState != .background) { [weak self] have, added in
+            self?.state = .ready(parked: have + added)
+        }
+    }
+
+    func downloadFailed() {
+        guard isEnabled, registration != nil else { return }
+        pool.refill(foreground: UIApplication.shared.applicationState != .background)
+    }
+
+    // MARK: - Frames
+
+    private func take(_ items: [ParkWire.In]) {
+        for item in items {
+            switch item {
+            case .frame(let id, let conn, _, let msg):
+                // The node re-sends a frame that got no `done` within 5 s:
+                // each one is handed to the door once.
+                if ledger.firstTime(id) {
+                    link(for: conn).map { FipsBunkerDoor.shared.receiveParked(Data(msg.utf8), on: $0) }
+                    signedSinceLaunch += 1
+                }
+                line.send(ParkWire.done(id))
+            case .closed(let conn):
+                if let l = links.removeValue(forKey: conn), let id = l.doorId { FipsBunkerDoor.shared.detachParked(id) }
+            }
+        }
+    }
+
+    private func link(for conn: String) -> ObjectIdentifier? {
+        if let l = links[conn], let id = l.doorId { return id }
+        let l = ParkedLink(conn: conn, line: line)
+        guard let id = FipsBunkerDoor.shared.attachParked(l) else { return nil }
+        l.doorId = id
+        links[conn] = l
+        return id
+    }
+
+    private func linesClosed() {
+        // Door connections stay: the node keeps the mesh streams, and a reply
+        // sent while the line is down is queued on the line until it reopens.
+    }
+
+    // MARK: - Door and node
+
+    /// True while replies go to the in-app door (FipsSignerNode leaves it).
+    private(set) var doorWired = false
+
+    /// Replies go to the in-app door (not the tunnel's, through FipsOutbox).
+    private func useDoor() {
+        guard !doorWired else { return }
+        doorWired = true
+        FipsResponseRoute.setDeliver { await FipsBunkerDoor.shared.deliver($0) }
+        FipsDoorDispatch.onResult = { result in
+            if result?.status == "pending" { SharedSignal.post(SharedSignal.pending) }
+        }
+    }
+
+    private func turnOff() {
+        state = .off
+        line.close("turned off")
+        if doorWired {
+            doorWired = false
+            FipsResponseRoute.setDeliver { FipsOutbox.post($0) }
+            FipsDoorDispatch.onResult = nil
+        }
+        // Parked downloads are cancelled so the node stops waking Meshign.
+        slots.cancelAll()
+        Self.savedRegistration = nil
+        registration = nil
+    }
+
+    private func register() async -> ParkWire.Registration? {
+        let req = ParkWire.registerRequest(app: Self.appName)
+        let reply = await Task.detached { FipsNodeBridge.ask(req, timeout: 1) }.value
+        switch reply.flatMap(ParkWire.parseRegister) {
+        case .ok(let r):
+            registration = r
+            Self.savedRegistration = r
+            return r
+        case .unsupported, .none:
+            state = .unsupported
+        case .refused(let why):
+            state = .failed(why)
+        }
+        return nil
+    }
+
+    /// The last registration, for a relaunch straight into a wake.
+    private static var savedRegistration: ParkWire.Registration? {
+        get {
+            let d = UserDefaults.standard
+            let p = d.integer(forKey: "lockedSign.port")
+            guard p > 0, let t = d.string(forKey: "lockedSign.token") else { return nil }
+            return ParkWire.Registration(port: UInt16(p), token: t)
+        }
+        set {
+            let d = UserDefaults.standard
+            d.set(newValue.map { Int($0.port) }, forKey: "lockedSign.port")
+            d.set(newValue?.token, forKey: "lockedSign.token")
+        }
+    }
+
+    var parkedWaitURL: (Int) -> URL? {
+        { [weak self] slot in
+            guard let r = self?.registration ?? Self.savedRegistration else { return nil }
+            return ParkWire.waitURL(r, slot: slot)
+        }
+    }
+}
+
+/// Frame ids already handed to the door (the node re-sends until `done`).
+nonisolated struct FrameLedger {
+    static let keep = 2048
+    private var order: [String] = []
+    private var seen: Set<String> = []
+
+    /// True the first time `id` is seen.
+    mutating func firstTime(_ id: String) -> Bool {
+        guard seen.insert(id).inserted else { return false }
+        order.append(id)
+        if order.count > Self.keep { seen.remove(order.removeFirst()) }
+        return true
+    }
+}
+
+/// A client's mesh stream, held by FIPS Node, as one door connection.
+final class ParkedLink: DoorLink {
+    let conn: String
+    nonisolated(unsafe) var doorId: ObjectIdentifier?
+    private weak var line: LiveLine?
+
+    init(conn: String, line: LiveLine) { self.conn = conn; self.line = line }
+
+    nonisolated func send(_ text: Data) {
+        let out = ParkWire.out(conn: conn, msg: text)
+        Task { @MainActor [weak self] in self?.line?.send(out) }
+    }
+
+    nonisolated func close() {
+        let out = ParkWire.close(conn: conn)
+        Task { @MainActor [weak self] in self?.line?.send(out) }
+    }
+}
+
+/// The real slots: background sessions `meshign.wake.<i>`, one download each.
+final class URLSessionWakeSlots: NSObject, WakeSlots, URLSessionDownloadDelegate, @unchecked Sendable {
+    static let prefix = "meshign.wake."
+    nonisolated let count = WakePool.size
+    private weak var owner: LockedSign?
+    nonisolated(unsafe) private var sessions: [String: URLSession] = [:]
+    private let lock = NSLock()
+
+    init(owner: LockedSign) { self.owner = owner }
+
+    nonisolated private func session(_ id: String) -> URLSession {
+        lock.lock(); defer { lock.unlock() }
+        if let s = sessions[id] { return s }
+        let c = URLSessionConfiguration.background(withIdentifier: id)
+        c.isDiscretionary = false
+        c.sessionSendsLaunchEvents = true
+        c.timeoutIntervalForRequest = 7 * 86400
+        c.timeoutIntervalForResource = 7 * 86400
+        c.allowsCellularAccess = true
+        let s = URLSession(configuration: c, delegate: self, delegateQueue: nil)
+        sessions[id] = s
+        return s
+    }
+
+    nonisolated func attach(_ identifier: String) {
+        guard identifier.hasPrefix(Self.prefix) else { return }
+        _ = session(identifier)
+    }
+
+    nonisolated func isParked(_ i: Int, _ done: @escaping @Sendable (Bool) -> Void) {
+        session(Self.prefix + "\(i)").getAllTasks { done(!$0.isEmpty) }
+    }
+
+    nonisolated func park(_ i: Int) {
+        Task { @MainActor [weak self] in
+            guard let self, let url = self.owner?.parkedWaitURL(i) else { return }
+            self.session(Self.prefix + "\(i)").downloadTask(with: url).resume()
+        }
+    }
+
+    nonisolated func cancelAll() {
+        for i in 0..<count { session(Self.prefix + "\(i)").getAllTasks { $0.forEach { $0.cancel() } } }
+    }
+
+    nonisolated func urlSession(_ s: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        let body = (try? Data(contentsOf: location)) ?? Data()
+        Task { @MainActor [weak self] in self?.owner?.woke(body: body) }
+    }
+
+    nonisolated func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let error, (error as NSError).code != NSURLErrorCancelled else { return }
+        Task { @MainActor [weak self] in self?.owner?.downloadFailed() }
+    }
+
+    nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession s: URLSession) {
+        let id = s.configuration.identifier ?? ""
+        Task { @MainActor [weak self] in self?.owner?.sessionEventsDone(id) }
+    }
+}

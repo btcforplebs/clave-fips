@@ -61,7 +61,22 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             }
         }
         SharedStorage.migrateIfNeeded()
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in await LockedSign.shared.foreground() }
+        }
         return true
+    }
+
+    /// Locked signing: FIPS Node answered a parked download (LockedSign).
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        guard identifier.hasPrefix(URLSessionWakeSlots.prefix) else { completionHandler(); return }
+        LockedSign.shared.backgroundEvents(identifier, completion: completionHandler)
     }
 
     /// Wires up the long-press / swipe-down action buttons on the
