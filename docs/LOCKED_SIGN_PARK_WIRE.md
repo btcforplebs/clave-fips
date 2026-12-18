@@ -1,8 +1,10 @@
-# Locked signing: the park wire (PROPOSED)
+# Locked signing: the park wire
 
-Status: draft contract. Meshign speaks it (`Clave/Fips/LockedSign/ParkWire.swift`);
-FIPS Node does not yet (step F1). Until it does, `park.register` gets no answer
-or `unknown_op` and "Sign while locked" shows as not supported.
+Meshign speaks it (`Clave/Fips/LockedSign/ParkWire.swift`); FIPS Node serves
+it since F1, and since F2 it is the only way to mesh :4846 (the node runs no
+signer). Meshign registers each time it comes to the foreground, whatever
+the "Sign while locked" setting; the setting adds the parked waits. An older
+node answers `unknown_op` and Meshign shows "not supported".
 
 The node routes bytes only. It never holds a key: frames carry a client's
 NIP-01 text, whose NIP-46 requests are NIP-44 ciphertext.

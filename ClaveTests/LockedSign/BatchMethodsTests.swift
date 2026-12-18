@@ -38,7 +38,7 @@ final class BatchMethodsTests: XCTestCase {
                   SharedConstants.bunkerSecretsKey, SharedConstants.activityLogKey,
                   SharedConstants.pendingRequestsKey, SharedConstants.blockedKindsKey,
                   "protectedKindsVersion", "bunkerSecretsIssuedAt", "fipsPreBinds",
-                  FipsOutbox.key, dedupeKey] {
+                  dedupeKey] {
             SharedConstants.sharedDefaults.removeObject(forKey: k)
         }
     }

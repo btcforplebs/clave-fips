@@ -187,9 +187,6 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         }
         nw.start(queue: queue)
         receive(c, nw)
-        // A (re)connecting client: replies approved in the app may be
-        // waiting in the outbox if a signal was missed.
-        Self.onConnect?()
     }
 
     /// On `queue`. The room rules and the prove-by deadline, for any link.
@@ -222,9 +219,6 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         return c
     }
 
-    /// Called on each accepted connection (the host flushes `FipsOutbox`).
-    nonisolated(unsafe) static var onConnect: (@Sendable () -> Void)?
-
     private func receive(_ c: Conn, _ nw: NWConnection) {
         nw.receiveMessage { [weak self, weak c] data, _, _, error in
             guard let self, let c else { return }
@@ -251,7 +245,6 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
     func attachParked(_ link: DoorLink) -> UInt64? {
         queue.sync {
             guard let c = admit(link) else { return nil }
-            Self.onConnect?()
             return c.id
         }
     }

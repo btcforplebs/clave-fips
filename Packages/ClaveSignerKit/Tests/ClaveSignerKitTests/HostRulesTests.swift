@@ -1,1 +1,0 @@
-../../../../ClaveTests/Door/HostRulesTests.swift

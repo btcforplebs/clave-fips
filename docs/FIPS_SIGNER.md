@@ -1,5 +1,10 @@
 # Clave FIPS: the signer runs on the phone's FIPS node
 
+> **Superseded (F2/M4, 2026-12-18).** FIPS Node no longer runs a signer, and
+> the shared Keychain group and `ClaveSignerKit` are gone. Meshign signs in
+> its own app with its own Keychain; FIPS Node's parked service serves mesh
+> TCP 4846 to it (`docs/LOCKED_SIGN_PARK_WIRE.md`). Kept for history.
+
 Clave FIPS has no node of its own and no relay. The **FIPS Node** app
 (btcforplebs fips-apple) runs the phone's one FIPS node in its packet
 tunnel. The signer is a service on that node, inside the tunnel. Because of

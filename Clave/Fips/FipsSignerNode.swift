@@ -7,9 +7,9 @@ import os.log
 private let logger = Logger(subsystem: "dev.nostr.clave", category: "fips-node")
 
 /// The phone's FIPS node, as Clave sees it. Clave runs no node of its own:
-/// the FIPS Node app's tunnel runs the node, and the signer runs inside that
-/// tunnel as a service on mesh TCP 4846 (ClaveSignerKit), so it answers
-/// while the phone is locked and Clave is closed.
+/// the FIPS Node app's tunnel runs the node. The signer and its NIP-46 door
+/// run here in Meshign; the node serves mesh TCP 4846 to them through its
+/// parked service (`LockedSign`, fips-apple `park.*`), and runs no signer.
 ///
 /// What is left here:
 /// - Ask FIPS Node (its bridge, UDP 127.0.0.1:4240, `docs/BRIDGE_CONTRACT.md`
@@ -17,9 +17,7 @@ private let logger = Logger(subsystem: "dev.nostr.clave", category: "fips-node")
 ///   The npub comes only from a v2 `hello` the node key signed, and it is
 ///   pinned on first sight: an app squatting :4240 while FIPS Node is off
 ///   can't put its own key in the link (Tron audit #9).
-/// - Replies Clave signs itself (a request approved on screen) go to the
-///   tunnel's door through `FipsOutbox`.
-/// - The tunnel's "a request waits for a tap" signal refreshes the list.
+/// - The door's "a request waits for a tap" signal refreshes the list.
 /// The node key never comes here; the nsec never goes to the node's API.
 @MainActor
 @Observable
@@ -34,12 +32,11 @@ final class FipsSignerNode {
     private var wired = false
     private var poll: Task<Void, Never>?
 
-    /// Idempotent: wire the outbox and the pending signal, then keep the
+    /// Idempotent: wire the pending signal, then keep the
     /// node's status fresh while the app runs.
     func start() async {
         if !wired {
             wired = true
-            if !LockedSign.shared.doorWired { FipsResponseRoute.setDeliver { FipsOutbox.post($0) } }
             SharedSignal.observe(SharedSignal.pending) {
                 Task { @MainActor in
                     NotificationCenter.default.post(name: .pendingRequestsUpdated, object: nil)

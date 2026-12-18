@@ -2,7 +2,8 @@ import Foundation
 
 enum SharedConstants {
     static let appGroup = "group.dev.nostr.clavefips"
-    static let keychainService = "dev.nostr.clavefips.shared"
+    /// nsec items, in the app's own Keychain group (M4: no shared group, no migration).
+    static let keychainService = "dev.nostr.clavefips.nsec"
     static let keychainAccount = "signer-nsec"
     /// Clave's old default relay. Nothing in Meshign dials it (FipsOnly
     /// refuses every relay path); it stays only as the fallback name in the
@@ -90,8 +91,8 @@ enum SharedConstants {
     /// `lastRegisterFailedAtKey`.
     static let lastRegisterTimesKey = "lastRegisterTimes"
 
-    /// Shared state, in the Keychain group the FIPS Node tunnel also reads
-    /// (`SharedKV`): there is no App Group in this fork.
+    /// Signer state in Meshign's own Keychain group (`SharedKV`): there is
+    /// no App Group in this fork, and no shared Keychain group since M4.
     static let sharedDefaults = SharedKV()
 
     /// Where the app keeps its own files (avatar cache). The App Group

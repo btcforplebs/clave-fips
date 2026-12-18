@@ -1,1 +1,0 @@
-../../../../../Shared/Bech32.swift

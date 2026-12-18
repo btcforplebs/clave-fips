@@ -35,7 +35,7 @@ final class MeshignAudit2SignerTests: XCTestCase {
                   SharedConstants.bunkerSecretsKey, SharedConstants.activityLogKey,
                   SharedConstants.pendingRequestsKey, SharedConstants.blockedKindsKey,
                   "protectedKindsVersion", "bunkerSecretsIssuedAt", "fipsPreBinds",
-                  FipsOutbox.key, dedupeKey] {
+                  dedupeKey] {
             SharedConstants.sharedDefaults.removeObject(forKey: k)
         }
     }
@@ -192,27 +192,6 @@ final class MeshignAudit2SignerTests: XCTestCase {
         XCTAssertEqual(SharedStorage.markEventProcessed(eventId: "r", createdAt: at), .markedNew)
         XCTAssertEqual(SharedStorage.markEventProcessed(eventId: "r", createdAt: at), .alreadyProcessed,
                        "a replay the door would still take is caught")
-    }
-
-    // MARK: - N3: the outbox loses no reply
-
-    func testOutboxDrainRacingPostsLosesNothing() {
-        let total = 48
-        let drained = Box()
-        let lock = NSLock()
-        let group = DispatchGroup()
-        for i in 0..<total {
-            DispatchQueue.global().async(group: group) {
-                FipsOutbox.post(["id": "\(i)", "kind": 24133])
-                let got = FipsOutbox.drain()
-                lock.lock(); drained.events += got; lock.unlock()
-            }
-        }
-        group.wait()
-        drained.events += FipsOutbox.drain()
-        let ids = Set(drained.events.compactMap { $0["id"] as? String })
-        XCTAssertEqual(ids.count, total, "every posted reply is drained once")
-        XCTAssertEqual(drained.events.count, total, "and none twice")
     }
 
     // MARK: - Stale-lock break race + no fail-open
