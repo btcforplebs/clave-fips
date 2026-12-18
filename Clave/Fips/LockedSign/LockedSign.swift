@@ -102,8 +102,15 @@ final class LockedSign {
 
     // MARK: - Frames
 
+    /// Frames handled per wait body or line batch; the rest get no `done`,
+    /// so the node sends them again.
+    static let maxFramesPerTake = 256
+    /// A wait body or an unfinished line over this is dropped (a squatter
+    /// on loopback, or a broken node, can't grow Meshign's memory).
+    nonisolated static let maxBodyBytes = 1 << 20
+
     private func take(_ items: [ParkWire.In]) {
-        for item in items {
+        for item in items.prefix(Self.maxFramesPerTake) {
             switch item {
             case .frame(let id, let conn, _, let msg):
                 // The node re-sends a frame that got no `done` within 5 s:
@@ -119,9 +126,13 @@ final class LockedSign {
         }
     }
 
-    private func link(for conn: String) -> ObjectIdentifier? {
+    private func link(for conn: String) -> UInt64? {
         if let l = links[conn], let id = l.doorId { return id }
-        let l = ParkedLink(conn: conn, line: line)
+        let l = ParkedLink(conn: conn, line: line) { [weak self] closed in
+            // The door closed it (deadline, evict, unproven): forget it, so
+            // the stream's next frame opens a new door connection.
+            if self?.links[closed.conn] === closed { self?.links.removeValue(forKey: closed.conn) }
+        }
         guard let id = FipsBunkerDoor.shared.attachParked(l) else { return nil }
         l.doorId = id
         links[conn] = l
@@ -219,10 +230,13 @@ nonisolated struct FrameLedger {
 /// A client's mesh stream, held by FIPS Node, as one door connection.
 final class ParkedLink: DoorLink {
     let conn: String
-    nonisolated(unsafe) var doorId: ObjectIdentifier?
+    nonisolated(unsafe) var doorId: UInt64?
     private weak var line: LiveLine?
+    private let onClose: @MainActor (ParkedLink) -> Void
 
-    init(conn: String, line: LiveLine) { self.conn = conn; self.line = line }
+    init(conn: String, line: LiveLine, onClose: @escaping @MainActor (ParkedLink) -> Void) {
+        self.conn = conn; self.line = line; self.onClose = onClose
+    }
 
     nonisolated func send(_ text: Data) {
         let out = ParkWire.out(conn: conn, msg: text)
@@ -231,7 +245,11 @@ final class ParkedLink: DoorLink {
 
     nonisolated func close() {
         let out = ParkWire.close(conn: conn)
-        Task { @MainActor [weak self] in self?.line?.send(out) }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.line?.send(out)
+            self.onClose(self)
+        }
     }
 }
 
@@ -280,7 +298,9 @@ final class URLSessionWakeSlots: NSObject, WakeSlots, URLSessionDownloadDelegate
     }
 
     nonisolated func urlSession(_ s: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        let body = (try? Data(contentsOf: location)) ?? Data()
+        // Over the cap: dropped unread (the node re-sends what got no `done`).
+        let size = (try? location.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        let body = size <= LockedSign.maxBodyBytes ? ((try? Data(contentsOf: location)) ?? Data()) : Data()
         Task { @MainActor [weak self] in self?.owner?.woke(body: body) }
     }
 

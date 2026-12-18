@@ -100,6 +100,8 @@ final class LiveLine {
                 guard let self, self.conn === c else { return }
                 if let data, !data.isEmpty {
                     self.buffer.append(data)
+                    // A line with no end in sight: not the node's protocol.
+                    if self.buffer.count > LockedSign.maxBodyBytes { self.close("line too long"); return }
                     if let nl = self.buffer.lastIndex(of: UInt8(ascii: "\n")) {
                         let whole = self.buffer[...nl]
                         self.buffer = Data(self.buffer[self.buffer.index(after: nl)...])

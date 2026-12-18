@@ -82,7 +82,11 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "dev.nostr.clave.fips-door")
     private var listener: NWListener?
-    private var conns: [ObjectIdentifier: Conn] = [:]
+    /// Keyed by a counter: a freed Conn's address (its ObjectIdentifier)
+    /// comes back for the next one, so a parked link that kept an old id
+    /// would land on another client's connection.
+    private var conns: [UInt64: Conn] = [:]
+    private var nextConnId: UInt64 = 0
     private var held: [(at: Date, event: [String: Any])] = []
     private var boundPort: UInt16 = 0
     /// Request ids taken recently: a replayed request proves nothing.
@@ -95,6 +99,7 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
     private(set) var requestsTaken = 0
 
     private final class Conn {
+        let id: UInt64
         let link: DoorLink
         let opened = Date()
         var subs: [String: [[String: Any]]] = [:]
@@ -113,7 +118,7 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         /// EVENTs that came while `deciding`: run once the first proves a
         /// paired client, dropped with the connection if it doesn't.
         var waiting: [[String: Any]] = []
-        init(_ link: DoorLink, reserve: Bool) { self.link = link; self.reserve = reserve }
+        init(id: UInt64, _ link: DoorLink, reserve: Bool) { self.id = id; self.link = link; self.reserve = reserve }
     }
 
     var port: UInt16 { queue.sync { boundPort } }
@@ -176,7 +181,7 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         nw.stateUpdateHandler = { [weak self, weak c] state in
             guard let self, let c else { return }
             switch state {
-            case .failed, .cancelled: self.conns[ObjectIdentifier(c)] = nil
+            case .failed, .cancelled: self.conns[c.id] = nil
             default: break
             }
         }
@@ -206,11 +211,12 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
             conns[open[i].key] = nil
             open[i].value.link.close()
         }
-        let c = Conn(link, reserve: reserve)
-        conns[ObjectIdentifier(c)] = c
+        nextConnId &+= 1
+        let c = Conn(id: nextConnId, link, reserve: reserve)
+        conns[c.id] = c
         queue.asyncAfter(deadline: .now() + (reserve ? Self.reserveProveWithin : Self.proveWithin)) { [weak self, weak c] in
-            guard let self, let c, !c.paired, self.conns[ObjectIdentifier(c)] != nil else { return }
-            self.conns[ObjectIdentifier(c)] = nil
+            guard let self, let c, !c.paired, self.conns[c.id] != nil else { return }
+            self.conns[c.id] = nil
             c.link.close()
         }
         return c
@@ -223,8 +229,8 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         nw.receiveMessage { [weak self, weak c] data, _, _, error in
             guard let self, let c else { return }
             if let data, !data.isEmpty { self.handle(data, from: c) }
-            if error == nil, self.conns[ObjectIdentifier(c)] != nil { self.receive(c, nw) }
-            else { c.link.close(); self.conns[ObjectIdentifier(c)] = nil }
+            if error == nil, self.conns[c.id] != nil { self.receive(c, nw) }
+            else { c.link.close(); self.conns[c.id] = nil }
         }
     }
 
@@ -242,16 +248,16 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
 
     /// Opens a parked connection. Nil when the door has no room for it (the
     /// link was closed).
-    func attachParked(_ link: DoorLink) -> ObjectIdentifier? {
+    func attachParked(_ link: DoorLink) -> UInt64? {
         queue.sync {
             guard let c = admit(link) else { return nil }
             Self.onConnect?()
-            return ObjectIdentifier(c)
+            return c.id
         }
     }
 
     /// One NIP-01 message (text) from a parked connection.
-    func receiveParked(_ data: Data, on id: ObjectIdentifier) {
+    func receiveParked(_ data: Data, on id: UInt64) {
         queue.async { [weak self] in
             guard let self, let c = self.conns[id] else { return }
             guard data.count <= Self.maxMessageBytes else {
@@ -262,7 +268,7 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
     }
 
     /// The node closed a parked connection.
-    func detachParked(_ id: ObjectIdentifier) {
+    func detachParked(_ id: UInt64) {
         queue.async { [weak self] in self?.conns[id] = nil }
     }
 
@@ -433,7 +439,7 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         guard decides, !c.paired else { return }
         c.waiting = []
         logger.notice("[door] reserved slot: first request not from a paired client, closing")
-        conns[ObjectIdentifier(c)] = nil
+        conns[c.id] = nil
         c.link.close()
     }
 
