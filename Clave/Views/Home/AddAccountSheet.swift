@@ -22,6 +22,7 @@ struct AddAccountSheet: View {
     @State private var errorMessage: String?
     @State private var isWorking = false
     @State private var showCapAlert = false
+    @State private var showThrowawayConfirm = false
 
     private var trimmedNsec: String {
         nsecInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -40,6 +41,11 @@ struct AddAccountSheet: View {
                 }
 
                 if mode == .paste {
+                    Section {
+                        ThrowawayKeyBanner()
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
                     Section("Private key") {
                         SecureField("nsec1…", text: $nsecInput)
                             .autocorrectionDisabled()
@@ -56,7 +62,7 @@ struct AddAccountSheet: View {
                 }
 
                 Section {
-                    Button(action: performAdd) {
+                    Button(action: addTapped) {
                         HStack {
                             Spacer()
                             if isWorking {
@@ -85,6 +91,22 @@ struct AddAccountSheet: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(AccountError.accountCapReached.errorDescription ?? "")
+        }
+        .alert(ThrowawayKeyWarning.confirmTitle, isPresented: $showThrowawayConfirm) {
+            Button(ThrowawayKeyWarning.confirmButton, role: .destructive) { performAdd() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(ThrowawayKeyWarning.confirmMessage)
+        }
+    }
+
+    /// Generate goes straight through; a pasted nsec must be confirmed as a
+    /// throwaway key first.
+    private func addTapped() {
+        if mode == .paste {
+            showThrowawayConfirm = true
+        } else {
+            performAdd()
         }
     }
 
