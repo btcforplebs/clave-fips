@@ -28,12 +28,42 @@ final class LiveLine {
     var onLines: ((Data) -> Void)?
     var onClosed: (() -> Void)?
 
+    /// Seams for tests; the app uses UIApplication.
+    var background: () -> Bool = { UIApplication.shared.applicationState != .active }
+    var beginTask: (@escaping () -> Void) -> UIBackgroundTaskIdentifier = { done in
+        UIApplication.shared.beginBackgroundTask(withName: "meshign-live-line", expirationHandler: done)
+    }
+    var endTask: (UIBackgroundTaskIdentifier) -> Void = { UIApplication.shared.endBackgroundTask($0) }
+    /// Whether background time is held now.
+    var holdsBackgroundTime: Bool { bg != .invalid }
+
     var isOpen: Bool { conn != nil }
 
+    /// Opens the line if none is open (foreground: keeps a working line).
     func open(_ reg: ParkWire.Registration) {
-        guard conn == nil, let port = NWEndpoint.Port(rawValue: reg.port) else { return }
-        if UIApplication.shared.applicationState == .background {
-            bg = UIApplication.shared.beginBackgroundTask(withName: "meshign-live-line") { [weak self] in
+        guard conn == nil else { return }
+        connect(reg)
+    }
+
+    /// On a wake: always a new connection. A line object left from before
+    /// Meshign was suspended looks open but the node has dropped it, so it
+    /// is closed first and nothing is written to it again.
+    func reopen(_ reg: ParkWire.Registration) {
+        if conn != nil { close("wake: fresh line", keepBackgroundTime: true) }
+        connect(reg)
+    }
+
+    /// Number of connections made, for tests.
+    private(set) var connects = 0
+
+    private func connect(_ reg: ParkWire.Registration) {
+        guard let port = NWEndpoint.Port(rawValue: reg.port) else { return }
+        connects += 1
+        // Not active (a wake relaunches Meshign in the background, or it is
+        // still inactive): the sign and its reply run under background time,
+        // held until iOS ends it, the line closes, or Meshign is foregrounded.
+        if background() && bg == .invalid {
+            bg = beginTask { [weak self] in
                 MainActor.assumeIsolated { self?.close("background time ended") }
             }
         }
@@ -73,10 +103,11 @@ final class LiveLine {
     /// When the app comes to the foreground: it no longer needs the
     /// background time, and the line stays.
     func foregrounded() {
-        if bg != .invalid { UIApplication.shared.endBackgroundTask(bg); bg = .invalid }
+        if bg != .invalid { endTask(bg); bg = .invalid }
     }
 
-    func close(_ why: String) {
+    /// `keepBackgroundTime`: a reopen on a wake keeps the time it runs under.
+    func close(_ why: String, keepBackgroundTime: Bool = false) {
         guard conn != nil || bg != .invalid else { return }
         logger.notice("[live] closed: \(why, privacy: .public)")
         hb?.invalidate(); hb = nil
@@ -86,7 +117,7 @@ final class LiveLine {
         outbox = []
         buffer = Data()
         c?.cancel()
-        if bg != .invalid { UIApplication.shared.endBackgroundTask(bg); bg = .invalid }
+        if bg != .invalid && !keepBackgroundTime { endTask(bg); bg = .invalid }
         onClosed?()
     }
 

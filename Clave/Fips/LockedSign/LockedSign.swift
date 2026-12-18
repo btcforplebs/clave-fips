@@ -62,7 +62,11 @@ final class LockedSign {
     /// On launch and each time Meshign comes to the foreground.
     func foreground() async {
         useDoor()
-        guard let reg = await register() else { return }
+        guard let reg = await register() else {
+            // The setting is off: the caption stays "Off.", not "not supported".
+            if !isEnabled { state = .off }
+            return
+        }
         line.open(reg)
         line.foregrounded()
         guard isEnabled else { state = .off; return }
@@ -91,8 +95,12 @@ final class LockedSign {
         registration = reg
         lastWake = Date()
         useDoor()
-        // The live line first: what comes next arrives on it, not as a wake.
-        line.open(reg)
+        // A FRESH live line first, never the old one: what comes next
+        // arrives on it, not as a wake. The old one died while Meshign was
+        // suspended (the node drops a line with no heartbeat for 5 s), so
+        // replies written to it were lost (G3, 12 mini, 12-18). Reopening also
+        // takes the background time the sign and its reply run under.
+        line.reopen(reg)
         take(ParkWire.parse(body))
         pool.refill(foreground: UIApplication.shared.applicationState != .background) { [weak self] have, added in
             self?.state = .ready(parked: have + added)
