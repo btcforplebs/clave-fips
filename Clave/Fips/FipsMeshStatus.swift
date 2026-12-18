@@ -241,3 +241,23 @@ nonisolated struct BridgeFipsStatusSource: FipsStatusSource {
         }
     }
 }
+
+// MARK: - Parked status (locked signing)
+
+extension LockedSign.State {
+    /// One line under the "Sign while locked" switch.
+    var caption: String {
+        switch self {
+        case .off:
+            return "Off."
+        case .unsupported:
+            return "On, but this FIPS Node can't hold requests for Meshign yet."
+        case .ready(let parked):
+            return parked > 0 ? "On. \(parked) wake lines held by FIPS Node." : "On. Waiting for FIPS Node."
+        case .failed(let why):
+            return "FIPS Node said no: \(why)"
+        }
+    }
+
+    var isWorking: Bool { if case .ready = self { return true } else { return false } }
+}

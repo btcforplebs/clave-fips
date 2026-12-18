@@ -168,6 +168,54 @@ struct ClientPermissions: Codable, Identifiable {
         methodPermissions.contains(method)
     }
 
+    // MARK: Batches (locked signing)
+    //
+    // `sign_events`, `nip04_decrypt_many`, `nip44_decrypt_many`: one request,
+    // many items, so a locked phone signs a client's backlog in one wake.
+    // All or nothing: a batch runs only when EVERY item is already allowed
+    // by the single method's rules. A batch is never queued for approval;
+    // the client is told to send the items one by one, which queue as usual.
+
+    /// Batch method -> the single method whose rules each item follows.
+    static let batchMethods: [String: String] = [
+        "sign_events": "sign_event",
+        "nip04_decrypt_many": "nip04_decrypt",
+        "nip44_decrypt_many": "nip44_decrypt",
+    ]
+    static let maxBatchItems = 50
+    static let maxBatchBytes = 64 * 1024
+
+    /// Not empty, at most `maxBatchItems` items and `maxBatchBytes` in all.
+    static func batchFits(_ params: [String]) -> Bool {
+        !params.isEmpty && params.count <= maxBatchItems
+            && params.reduce(0) { $0 + $1.utf8.count } <= maxBatchBytes
+    }
+
+    /// A decrypt item: a JSON array `["<pubkey hex>", "<ciphertext>"]`.
+    static func batchPair(_ item: String) -> (pubkey: String, payload: String)? {
+        guard let a = (try? JSONSerialization.jsonObject(with: Data(item.utf8))) as? [Any], a.count == 2,
+              let pk = a[0] as? String, let ct = a[1] as? String else { return nil }
+        return (pk, ct)
+    }
+
+    /// A sign item's kind (an unsigned event's JSON), nil when unreadable.
+    static func batchKind(_ item: String) -> Int? {
+        guard let o = (try? JSONSerialization.jsonObject(with: Data(item.utf8))) as? [String: Any] else { return nil }
+        return o["kind"] as? Int
+    }
+
+    /// True only when the batch fits and every item is allowed now.
+    func allowsBatch(_ method: String, params: [String], protectedKinds: Set<Int>) -> Bool {
+        guard let single = Self.batchMethods[method], Self.batchFits(params) else { return false }
+        if single == "sign_event" {
+            return params.allSatisfy { item in
+                guard let kind = Self.batchKind(item) else { return false }
+                return isKindAllowed(kind, protectedKinds: protectedKinds)
+            }
+        }
+        return isMethodAllowed(single) && params.allSatisfy { Self.batchPair($0) != nil }
+    }
+
     /// Check if a NIP-44 v3 RPC call is auto-approvable based on stored
     /// `(method, kind, scope)` grants.
     ///
