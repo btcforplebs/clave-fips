@@ -5,6 +5,7 @@ struct OnboardingView: View {
     @State private var step = 1
     @State private var nsecInput = ""
     @State private var errorMessage = ""
+    @State private var showThrowawayConfirm = false
 
     var body: some View {
         NavigationStack {
@@ -173,6 +174,10 @@ struct OnboardingView: View {
 
             VStack(spacing: 16) {
                 VStack(spacing: 8) {
+                    ThrowawayKeyBanner()
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 4)
+
                     // Same card grammar as Home's stat tiles and the caller
                     // banner above: ultra-thin material in a 12pt rounded rect.
                     HStack(spacing: 10) {
@@ -198,7 +203,7 @@ struct OnboardingView: View {
                 // Same pair as ApprovalSheet's action buttons: full-width
                 // prominent primary over a lighter secondary, both .large.
                 Button {
-                    importKey()
+                    showThrowawayConfirm = true
                 } label: {
                     Text("Import Existing Key")
                         .frame(maxWidth: .infinity)
@@ -225,6 +230,12 @@ struct OnboardingView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(welcomeBackgroundGradient.ignoresSafeArea())
+        .alert(ThrowawayKeyWarning.confirmTitle, isPresented: $showThrowawayConfirm) {
+            Button(ThrowawayKeyWarning.confirmButton, role: .destructive) { importKey() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(ThrowawayKeyWarning.confirmMessage)
+        }
     }
 
     /// Ambient gradient behind the welcome step — the same stop recipe as
