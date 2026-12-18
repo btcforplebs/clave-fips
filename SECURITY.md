@@ -1,58 +1,62 @@
 # Security Policy
 
-Clave holds your Nostr private key. A security issue here is especially serious — please report responsibly.
+Meshign holds your Nostr secret key (nsec). A security issue here is especially serious, so please report it privately.
 
 ## Reporting a vulnerability
 
-**Do not open a public GitHub issue for security problems.**
+**Don't open a public GitHub issue for security problems.**
 
-Contact the maintainer privately:
+Report it privately, either way:
 
-- **Nostr DM** (NIP-17 gift wrap preferred): `npub1xy54p83r6wnpyhs52xjeztd7qyyeu9ghymz8v66yu8kt3jzx75rqhf3urc`
-- **Email:** thehypoxicdrive@gmail.com
+1. **GitHub** (preferred): open the [Security tab](https://github.com/btcforplebs/meshign/security) and click **Report a vulnerability**. Only you and the maintainer can see the report.
+2. **Nostr DM** to Logen, Meshign's maintainer (NIP-17 preferred): `npub1vxlhjzeqjjhmqdy4e8sndt8kzklqlnxzew2mtt8mtakvalsckp3qa0gnvx`
 
 Please include:
 
-- A description of the issue and its impact
-- Steps to reproduce (or a proof-of-concept)
-- The Clave build number (Settings → About) and iOS version
-- Whether you've disclosed the issue to anyone else
+- What the issue is and what it lets someone do
+- Steps to reproduce, or a proof of concept
+- The Meshign build number (Settings › About), the FIPS Node build, and your iOS version
+- Whether you've told anyone else
 
-## Response
+Meshign is a fork of [Clave](https://github.com/DocNR/clave). If the issue is also in Clave's own code, tell us and we'll pass it on to Clave's maintainer, or report it to Clave as described in Clave's SECURITY.md.
 
-- Acknowledgment: within 3 days
-- Triage + severity assessment: within 7 days
-- Fix target depends on severity — out-of-band patch for Critical / High, next scheduled release for Medium, tracked in the public backlog for Low.
+## What we'll do
+
+- Reply within 3 days.
+- Tell you how serious we think it is within 7 days.
+- Fix Critical and High issues in a build of their own. Medium issues go in the next build. Low issues are tracked in the open.
+- Credit you in the release notes, unless you'd rather stay anonymous.
 
 ## Scope
 
 **In scope:**
 
-- The Clave iOS app (main target + Notification Service Extension)
-- The relay-proxy (Node.js push proxy)
-- Cryptographic implementations in `Shared/` — NIP-44 v2, NIP-04, BIP-340 Schnorr, HKDF, HMAC
-- Key handling paths — Keychain attributes, pasteboard flags, backgrounding snapshots, export flow
-- NIP-46 protocol logic — permission checks, bunker secret rotation, request dispatch, nostrconnect handshake
-- NIP-98 server-side verification in the proxy
+- The Meshign iOS app
+- `Packages/ClaveSignerKit`: the signer and the NIP-46 door on mesh port 4846 that the FIPS Node tunnel runs
+- Signing and crypto code in `Shared/`: NIP-46 (`LightSigner`), NIP-44 and NIP-04, BIP-340 Schnorr, HKDF, HMAC
+- Key handling: Keychain attributes and the Keychain group shared with the FIPS Node tunnel, export, clipboard, app-switcher snapshots
+- Pairing: the one-time secret, its expiry and lock, Scan/Paste, the `meshign://connect` handoff, trust levels and per-kind rules
+- FIPS-only: any path that reaches a Nostr relay, a push server or the network outside the mesh
 
-**Out of scope:**
+**Out of scope here** (tell us anyway, and we'll pass it on):
 
-- iOS kernel attacks, sandbox escapes, or XNU vulnerabilities
-- Apple's build chain, code signing infrastructure, or App Store review process
+- The FIPS Node app and the FIPS mesh itself
+- `relay-proxy/` and `ClaveNSE/`: Clave's push path, which Meshign doesn't use
+- iOS kernel attacks, sandbox escapes or XNU bugs
+- Apple's build chain, code signing or App Store review
 - Hardware attacks (Secure Enclave bypass, JTAG, physical side channels)
-- Jailbroken-device threat models (documented trade-off, not defended against)
-- Social engineering attacks outside the app
+- Jailbroken devices
+- Social engineering outside the app
 - Physical access to an unlocked device
-- Apple Push Notification Service, Cloudflare, or npm registry compromise
 
 ## Testing
 
-Do **NOT** run exploitation attempts against the production proxy at `proxy.clave.casa` or against `relay.powr.build`. Run your proof-of-concept against a local instance (`node proxy.js` with your own `.env`) or use the test harness in `relay-proxy/test/`.
+Test against your own phones and your own FIPS nodes. Don't run attacks against other people's nodes on the mesh, or against Clave's production servers.
 
 ## Disclosure
 
-Once a fix has shipped and been available to users for a reasonable window, the issue can be disclosed publicly — by writeup in this repo's `security-audits/` directory or by the reporter, at their preference. Credit is given unless the reporter requests anonymity.
+Once a fix has shipped and users have had a reasonable window to update, the issue can be made public, by a write-up in this repo or by you, whichever you prefer. We'll agree the date with you.
 
-## Prior audits
+## Past reviews
 
-The codebase underwent a full security audit on 2026-04-17 before external TestFlight. Ongoing security maintenance includes an automated weekly drift-check and a planned quarterly full re-audit. Audit reports are maintained in a companion workspace and will be published to `security-audits/` in this repo.
+Meshign has had two internal security reviews (December 2026) and no independent audit yet. The README's [Security status](README.md#security-status) lists what they found, what's fixed and what's still open. If you can audit Meshign, see [Independent audits wanted](README.md#independent-audits-wanted).
