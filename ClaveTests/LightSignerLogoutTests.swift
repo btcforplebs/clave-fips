@@ -58,25 +58,33 @@ final class LightSignerLogoutTests: XCTestCase {
                        "logout must KEEP the activity log (parity with manual unpair)")
     }
 
-    /// No reachable proxy in tests → the inline POST fails and falls back to the
-    /// PairOp queue, so the queued op is the observable outcome.
-    func testLogoutTeardown_queuesProxyUnpairOnFailure() async {
+    /// There is no push proxy any more: logout removes the pair and queues
+    /// nothing to retry against a proxy.
+    func testLogoutTeardown_queuesNoProxyUnpair() async {
         seedPairedClient()
         await LightSigner.performLogoutTeardown(signerPubkey: testSigner, senderPubkey: testClient)
-        let ops = SharedStorage.getPendingPairOps()
-        XCTAssertEqual(ops.count, 1)
-        XCTAssertEqual(ops.first?.kind, .unpair)
-        XCTAssertEqual(ops.first?.clientPubkey, testClient)
-        XCTAssertEqual(ops.first?.signerPubkeyHex, testSigner)
+        XCTAssertNil(SharedStorage.getClientPermissions(signer: testSigner, client: testClient))
+        XCTAssertEqual(SharedStorage.getPendingPairOps().count, 0)
     }
 
     func testLogoutTeardown_secondCallIsNoOp() async {
-        seedPairedClient()
+        seedPairedClient(); seedActivityEntry()
         await LightSigner.performLogoutTeardown(signerPubkey: testSigner, senderPubkey: testClient)
-        let afterFirst = SharedStorage.getPendingPairOps().count
         await LightSigner.performLogoutTeardown(signerPubkey: testSigner, senderPubkey: testClient)
-        XCTAssertEqual(SharedStorage.getPendingPairOps().count, afterFirst,
-                       "second teardown (pair already gone) must not enqueue a duplicate op")
+        XCTAssertNil(SharedStorage.getClientPermissions(signer: testSigner, client: testClient))
+        XCTAssertEqual(SharedStorage.getActivityLog(for: testSigner).count, 1)
+        XCTAssertEqual(SharedStorage.getPendingPairOps().count, 0)
+    }
+
+    /// A response that did not come in on the door has no default relay to
+    /// fall back on: FIPS-only never names one, and the relay build only uses
+    /// the request's own origin.
+    func testOriginRelayURL_neverFallsBackToADefault() {
+        XCTAssertNil(LightSigner.originRelayURL(nil))
+        XCTAssertNil(LightSigner.originRelayURL("wss://relay.damus.io"))
+        XCTAssertNil(LightSigner.originRelayURL(nil, fipsOnly: false))
+        XCTAssertNil(LightSigner.originRelayURL("", fipsOnly: false))
+        XCTAssertEqual(LightSigner.originRelayURL("wss://relay.damus.io", fipsOnly: false), "wss://relay.damus.io")
     }
 
     func testIsLogoutReplay_rejectsFramePredatingPairing() {
