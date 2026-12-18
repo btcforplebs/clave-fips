@@ -8,50 +8,86 @@ final class DoorRulesTests: XCTestCase {
     // MARK: #6 room
 
     func testBelowTheCapEveryoneIsAccepted() {
-        let open = [(paired: false, opened: t0)]
+        let open = [(paired: false, opened: t0, reserve: false)]
         XCTAssertEqual(FipsBunkerDoor.room(open, now: t0, max: 2), .accept)
     }
 
     func testAFreshConnectionIsNeverPushedOut() {
         // Full of connections all still in their grace: the newcomer waits,
         // the client that just connected keeps its slot to prove itself.
-        let open = (0..<4).map { (paired: false, opened: t0.addingTimeInterval(Double($0))) }
+        let open = (0..<4).map { (paired: false, opened: t0.addingTimeInterval(Double($0)), reserve: false) }
         XCTAssertEqual(FipsBunkerDoor.room(open, now: t0.addingTimeInterval(3.5), max: 4, grace: 3), .evict(0))
-        XCTAssertEqual(FipsBunkerDoor.room(open, now: t0.addingTimeInterval(2.9), max: 4, grace: 3), .refuse)
+        XCTAssertEqual(FipsBunkerDoor.room(open, now: t0.addingTimeInterval(2.9), max: 4, grace: 3, reserved: 0), .refuse)
     }
 
     func testALoopOfNewcomersCannotEvictAClientInItsGrace() {
         // The real client connected at t0+9; 3 older junk connections. Each
         // new junk connection takes the oldest junk, never the client.
-        var open: [(paired: Bool, opened: Date)] = [(false, t0), (false, t0.addingTimeInterval(1)), (false, t0.addingTimeInterval(2)), (false, t0.addingTimeInterval(9))]
+        var open: [(paired: Bool, opened: Date, reserve: Bool)] = [(false, t0, false), (false, t0.addingTimeInterval(1), false), (false, t0.addingTimeInterval(2), false), (false, t0.addingTimeInterval(9), false)]
         var now = t0.addingTimeInterval(10)
         for _ in 0..<3 {
             guard case .evict(let i) = FipsBunkerDoor.room(open, now: now, max: 4, grace: 3) else { return XCTFail("no room") }
             XCTAssertNotEqual(open[i].opened, t0.addingTimeInterval(9), "the client in its grace was evicted")
             open.remove(at: i)
-            open.append((false, now))
+            open.append((false, now, false))
             now = now.addingTimeInterval(0.1)
         }
         // Now all junk is fresh too: nothing to evict, the next one is refused.
-        XCTAssertEqual(FipsBunkerDoor.room(open, now: now, max: 4, grace: 3), .refuse)
+        XCTAssertEqual(FipsBunkerDoor.room(open, now: now, max: 4, grace: 3, reserved: 0), .refuse)
     }
 
     func testPairedConnectionsAreNeverEvicted() {
-        let open = [(paired: true, opened: t0), (paired: true, opened: t0)]
-        XCTAssertEqual(FipsBunkerDoor.room(open, now: t0.addingTimeInterval(60), max: 2), .refuse)
+        let open = [(paired: true, opened: t0, reserve: false), (paired: true, opened: t0, reserve: false)]
+        XCTAssertEqual(FipsBunkerDoor.room(open, now: t0.addingTimeInterval(60), max: 2, reserved: 0), .refuse)
+    }
+
+    // MARK: Round 2 S6: slots kept for paired clients
+
+    func testAChurnOfFreshConnectionsStillLeavesARoomForAPairedClient() {
+        // Every normal slot is a fresh junk connection in its grace: before,
+        // the newcomer was refused, paired client or not.
+        let fresh = (0..<4).map { (paired: false, opened: t0.addingTimeInterval(Double($0) * 0.1), reserve: false) }
+        XCTAssertEqual(FipsBunkerDoor.room(fresh, now: t0.addingTimeInterval(1), max: 4, grace: 3, reserved: 2), .reserve)
+        // One reserve in use, one left; both in use, refused.
+        let one = fresh + [(paired: false, opened: t0, reserve: true)]
+        XCTAssertEqual(FipsBunkerDoor.room(one, now: t0.addingTimeInterval(1), max: 4, grace: 3, reserved: 2), .reserve)
+        let two = one + [(paired: false, opened: t0, reserve: true)]
+        XCTAssertEqual(FipsBunkerDoor.room(two, now: t0.addingTimeInterval(1), max: 4, grace: 3, reserved: 2), .refuse)
+    }
+
+    func testAReserveConnectionThatProvedFreesItsReservedSlot() {
+        // A paired client that came in on a reserved slot counts like any
+        // paired connection, so the reserved slot is there for the next one.
+        let fresh = (0..<4).map { _ in (paired: false, opened: t0, reserve: false) }
+        let open = fresh + [(paired: true, opened: t0, reserve: true), (paired: false, opened: t0, reserve: true)]
+        XCTAssertEqual(FipsBunkerDoor.room(open, now: t0.addingTimeInterval(1), max: 4, grace: 3, reserved: 2), .reserve)
+    }
+
+    func testReserveIsOnlyUsedWhenNothingCanBeEvicted() {
+        let open = (0..<4).map { _ in (paired: false, opened: t0, reserve: false) }
+        XCTAssertEqual(FipsBunkerDoor.room(open, now: t0.addingTimeInterval(10), max: 4, grace: 3, reserved: 2), .evict(0))
+        // Unproven reserve connections are never evicted for a newcomer.
+        let r = [(paired: false, opened: t0, reserve: true)] + (1..<5).map { (paired: false, opened: t0.addingTimeInterval(Double($0)), reserve: false) }
+        XCTAssertEqual(FipsBunkerDoor.room(r, now: t0.addingTimeInterval(10), max: 4, grace: 3, reserved: 2), .evict(1))
     }
 
     // MARK: #7 signature before accounts
 
     private var savedHosted: ((String) -> Bool)!
+    private var savedVerify: (([String: Any]) -> Bool)!
+    private var savedDispatch: (@Sendable ([String: Any], String) async -> Void)!
 
     override func setUp() {
         super.setUp()
         savedHosted = FipsBunkerDoor.isHosted
+        savedVerify = FipsBunkerDoor.verify
+        savedDispatch = FipsBunkerDoor.dispatch
     }
 
     override func tearDown() {
         FipsBunkerDoor.isHosted = savedHosted
+        FipsBunkerDoor.verify = savedVerify
+        FipsBunkerDoor.dispatch = savedDispatch
         FipsBunkerDoor.shared.stop()
         super.tearDown()
     }
@@ -110,5 +146,53 @@ final class DoorRulesTests: XCTestCase {
         ev["sig"] = String(repeating: "00", count: 64)
         _ = try await ok(for: ev)
         XCTAssertEqual(lock.withLock { asked }, 0, "a bad signature still read the Keychain")
+    }
+
+    // MARK: Round 1 #7 residual: the in-flight slot frees after the OK
+
+    /// Sends `n` EVENTs on one connection; returns each OK's accepted flag.
+    private func oks(_ evs: [[String: Any]]) async throws -> [Bool] {
+        let port = try await FipsBunkerDoor.shared.start()
+        let ws = URLSession.shared.webSocketTask(with: URL(string: "ws://127.0.0.1:\(port)")!)
+        ws.resume()
+        defer { ws.cancel(with: .goingAway, reason: nil) }
+        var out: [Bool] = []
+        for ev in evs {
+            let data = try JSONSerialization.data(withJSONObject: ["EVENT", ev])
+            try await ws.send(.string(String(decoding: data, as: UTF8.self)))
+            // One at a time: each OK comes back before the next goes.
+            guard case .string(let s) = try await ws.receive(),
+                  let arr = try JSONSerialization.jsonObject(with: Data(s.utf8)) as? [Any],
+                  arr.first as? String == "OK" else { XCTFail("no OK"); return out }
+            out.append(arr[2] as? Bool ?? false)
+        }
+        return out
+    }
+
+    func testHostedRequestsDoNotHoldTheirSlotPastTheOK() async throws {
+        // Before: a hosted request kept its in-flight slot through the whole
+        // (slow) dispatch, an unhosted one let it go at the OK, so request
+        // number 9 told the two apart ("rate-limited" only when hosted).
+        // Signing takes a while (here: longer than the test).
+        FipsBunkerDoor.dispatch = { _, _ in try? await Task.sleep(nanoseconds: 20_000_000_000) }
+        FipsBunkerDoor.isHosted = { _ in true }
+        let account = String(repeating: "aa", count: 32)
+        let evs = try (0..<(FipsBunkerDoor.maxInFlight + 2)).map { _ in try request(to: account) }
+        let hosted = try await oks(evs)
+        XCTAssertEqual(hosted, Array(repeating: true, count: evs.count))
+        FipsBunkerDoor.isHosted = { _ in false }
+        let evs2 = try (0..<(FipsBunkerDoor.maxInFlight + 2)).map { _ in try request(to: account) }
+        let unhosted = try await oks(evs2)
+        XCTAssertEqual(hosted, unhosted)
+    }
+
+    func testTheSignatureIsCheckedOffTheMainThread() async throws {
+        var onMain: Bool?
+        let lock = NSLock()
+        let real = FipsBunkerDoor.verify
+        FipsBunkerDoor.verify = { ev in lock.withLock { onMain = Thread.isMainThread }; return real(ev) }
+        FipsBunkerDoor.isHosted = { _ in false }
+        _ = try await ok(for: try request(to: String(repeating: "bb", count: 32)))
+        XCTAssertEqual(lock.withLock { onMain }, false)
     }
 }
