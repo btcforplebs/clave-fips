@@ -125,7 +125,7 @@ The code keeps Clave's target, module and package names (`Clave`, `ClaveNSE`, `C
 | Tests | `dev.nostr.ClaveFIPSTests`, `dev.nostr.ClaveFIPSUITests` |
 | Keychain group | `$(AppIdentifierPrefix)dev.nostr.clavefips.shared`, also carried by the FIPS Node tunnel |
 | App Group | none: signer state is in the Keychain group |
-| URL scheme | `clavefips://` |
+| URL scheme | `meshign://` (the `connect` handoff only) |
 
 Meshign and FIPS Node must be signed by the same team, because they share the Keychain group.
 

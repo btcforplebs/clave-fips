@@ -76,18 +76,21 @@ final class DoorRulesTests: XCTestCase {
     private var savedHosted: ((String) -> Bool)!
     private var savedVerify: (([String: Any]) -> Bool)!
     private var savedDispatch: (@Sendable ([String: Any], String) async -> Void)!
+    private var savedPaired: ((String, String) -> Bool)!
 
     override func setUp() {
         super.setUp()
         savedHosted = FipsBunkerDoor.isHosted
         savedVerify = FipsBunkerDoor.verify
         savedDispatch = FipsBunkerDoor.dispatch
+        savedPaired = FipsBunkerDoor.isPaired
     }
 
     override func tearDown() {
         FipsBunkerDoor.isHosted = savedHosted
         FipsBunkerDoor.verify = savedVerify
         FipsBunkerDoor.dispatch = savedDispatch
+        FipsBunkerDoor.isPaired = savedPaired
         FipsBunkerDoor.shared.stop()
         super.tearDown()
     }
@@ -194,5 +197,38 @@ final class DoorRulesTests: XCTestCase {
         FipsBunkerDoor.isHosted = { _ in false }
         _ = try await ok(for: try request(to: String(repeating: "bb", count: 32)))
         XCTAssertEqual(lock.withLock { onMain }, false)
+    }
+
+    // MARK: #17 review: a door-wide cap on signer runs
+
+    func testDispatchCapLeavesRoomForPairedClients() {
+        XCTAssertTrue(FipsBunkerDoor.mayDispatch(running: 11, paired: false, max: 16, reserve: 4))
+        XCTAssertFalse(FipsBunkerDoor.mayDispatch(running: 12, paired: false, max: 16, reserve: 4))
+        XCTAssertTrue(FipsBunkerDoor.mayDispatch(running: 15, paired: true, max: 16, reserve: 4))
+        XCTAssertFalse(FipsBunkerDoor.mayDispatch(running: 16, paired: true, max: 16, reserve: 4))
+    }
+
+    func testAFloodFromAStrangerCannotPileUpSignerRuns() async throws {
+        // Tron's repro: one connection, one unpaired key, a hosted account,
+        // a slow signer, 200 requests each sent after the last OK.
+        let lock = NSLock()
+        var running = 0, peak = 0
+        FipsBunkerDoor.dispatch = { _, _ in
+            lock.withLock { running += 1; peak = max(peak, running) }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            lock.withLock { running -= 1 }
+        }
+        FipsBunkerDoor.isHosted = { _ in true }
+        FipsBunkerDoor.isPaired = { _, _ in false }
+        let account = String(repeating: "dd", count: 32)
+        let sk = Data((0..<32).map { _ in UInt8.random(in: 1...255) })
+        let evs = try (0..<200).map { i in
+            try LightEvent.sign(privateKey: sk, kind: 24133, content: "x\(i)", tags: [["p", account]]).toDict()
+        }
+        let got = try await oks(evs)
+        XCTAssertEqual(got, Array(repeating: true, count: 200), "dropped requests must get the same OK")
+        let cap = FipsBunkerDoor.maxDispatching - FipsBunkerDoor.pairedDispatchReserve
+        XCTAssertLessThanOrEqual(lock.withLock { peak }, cap)
+        XCTAssertLessThanOrEqual(FipsBunkerDoor.shared.peakDispatchingNow, cap)
     }
 }
