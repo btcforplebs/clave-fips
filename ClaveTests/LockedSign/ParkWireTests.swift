@@ -1,0 +1,76 @@
+import XCTest
+@testable import Clave
+
+final class ParkWireTests: XCTestCase {
+    private func json(_ d: Data) -> [String: Any] {
+        XCTAssertEqual(d.last, UInt8(ascii: "\n"))
+        return (try? JSONSerialization.jsonObject(with: d.dropLast())) as? [String: Any] ?? [:]
+    }
+
+    func testRegisterAsksForTheSignerPort() {
+        let o = json(ParkWire.registerRequest(app: "meshign"))
+        XCTAssertEqual(o["op"] as? String, "park.register")
+        XCTAssertEqual(o["v"] as? Int, 2)
+        XCTAssertEqual(o["port"] as? Int, 4846)
+        XCTAssertEqual(o["app"] as? String, "meshign")
+    }
+
+    func testRegisterReplies() {
+        XCTAssertEqual(ParkWire.parseRegister(Data(#"{"op":"park.register","port":4910,"token":"t1"}"#.utf8)),
+                       .ok(.init(port: 4910, token: "t1")))
+        XCTAssertEqual(ParkWire.parseRegister(Data(#"{"error":"unknown_op"}"#.utf8)), .unsupported)
+        XCTAssertEqual(ParkWire.parseRegister(Data(#"{"op":"park.register","error":"api_level"}"#.utf8)), .unsupported)
+        XCTAssertEqual(ParkWire.parseRegister(Data(#"{"op":"park.register","error":"busy"}"#.utf8)), .refused("busy"))
+        XCTAssertNil(ParkWire.parseRegister(Data(#"{"op":"park.register","port":0,"token":"t"}"#.utf8)))
+        XCTAssertNil(ParkWire.parseRegister(Data(#"{"op":"park.register","port":4910,"token":""}"#.utf8)))
+        XCTAssertNil(ParkWire.parseRegister(Data(#"{"op":"status"}"#.utf8)))
+    }
+
+    func testAWaitBodyWithTrickleAndSeveralFrames() {
+        let body = Data("""
+          \("   ")
+        {"op":"in","id":"f1","conn":"c1","peer":"npub1x","msg":"[\\"EVENT\\",{}]"}
+
+        {"op":"closed","conn":"c0"}
+        {"op":"in","id":"f2","conn":"c1","msg":"[\\"REQ\\",\\"s\\"]"}
+        {"op":"mystery"}
+        not json
+        """.utf8)
+        XCTAssertEqual(ParkWire.parse(body), [
+            .frame(id: "f1", conn: "c1", peer: "npub1x", msg: #"["EVENT",{}]"#),
+            .closed(conn: "c0"),
+            .frame(id: "f2", conn: "c1", peer: "", msg: #"["REQ","s"]"#),
+        ])
+    }
+
+    func testAFrameWithoutAnIdIsDropped() {
+        // No id, no `done`: the node would re-send it forever.
+        XCTAssertEqual(ParkWire.parse(Data(#"{"op":"in","id":"","conn":"c","msg":"x"}"#.utf8)), [])
+    }
+
+    func testLines() {
+        XCTAssertEqual(json(ParkWire.hello(token: "t")) as NSDictionary, ["op": "live", "token": "t"])
+        XCTAssertEqual(json(ParkWire.heartbeat()) as NSDictionary, ["op": "hb"])
+        XCTAssertEqual(json(ParkWire.done("f1")) as NSDictionary, ["op": "done", "id": "f1"])
+        XCTAssertEqual(json(ParkWire.out(conn: "c1", msg: Data(#"["OK","a",true,""]"#.utf8))) as NSDictionary,
+                       ["op": "out", "conn": "c1", "msg": #"["OK","a",true,""]"#])
+        XCTAssertEqual(json(ParkWire.close(conn: "c1")) as NSDictionary, ["op": "close", "conn": "c1"])
+        XCTAssertEqual(ParkWire.waitURL(.init(port: 4910, token: "t"), slot: 3).absoluteString,
+                       "http://127.0.0.1:4910/park/wait?slot=3&token=t")
+    }
+
+    // A frame the node re-sends (no `done` within 5 s) reaches the door once.
+    func testAResentFrameIsHandledOnce() {
+        var l = FrameLedger()
+        XCTAssertTrue(l.firstTime("f1"))
+        XCTAssertFalse(l.firstTime("f1"))
+        XCTAssertTrue(l.firstTime("f2"))
+    }
+
+    func testTheLedgerForgetsOnlyTheOldest() {
+        var l = FrameLedger()
+        for i in 0..<(FrameLedger.keep + 1) { XCTAssertTrue(l.firstTime("f\(i)")) }
+        XCTAssertTrue(l.firstTime("f0"), "the oldest id should have been let go")
+        XCTAssertFalse(l.firstTime("f\(FrameLedger.keep)"))
+    }
+}
