@@ -160,6 +160,29 @@ final class MeshignAudit2SignerTests: XCTestCase {
         XCTAssertEqual(SharedStorage.getProtectedKinds(), mine)
     }
 
+    /// Tron's nit: the migration runs under the storage lock and re-reads
+    /// inside it. While another process holds the lock it writes the user's
+    /// own list (already v2); the migration must keep that, not the stale read.
+    func testMigrationUnderLockKeepsAnEditMadeMeanwhile() {
+        SharedConstants.sharedDefaults.set([0, 3], forKey: SharedConstants.blockedKindsKey) // pre-v2 install
+        SharedStorage._plantLockForTesting(ageSeconds: 0, fill: 4) // another process holds the lock
+        let done = expectation(description: "migrate")
+        let box = Box()
+        DispatchQueue.global().async {
+            let kinds = SharedStorage.getProtectedKinds()
+            box.events = [["kinds": kinds.sorted()]]
+            done.fulfill()
+        }
+        Thread.sleep(forTimeInterval: 0.3)
+        // The holder writes the user's edit, as setProtectedKinds would, then lets go.
+        SharedConstants.sharedDefaults.set([1, 7], forKey: SharedConstants.blockedKindsKey)
+        SharedConstants.sharedDefaults.set(2, forKey: "protectedKindsVersion")
+        SharedStorage._removeLockForTesting()
+        wait(for: [done], timeout: 10)
+        XCTAssertEqual(box.events.first?["kinds"] as? [Int], [1, 7], "migration overwrote an edit made under the lock")
+        XCTAssertEqual(Set(SharedConstants.sharedDefaults.array(forKey: SharedConstants.blockedKindsKey) as? [Int] ?? []), [1, 7])
+    }
+
     // MARK: - N1: dedupe outlives the door's skew
 
     func testDedupeKeepsIdsForTwiceTheDoorSkew() {
