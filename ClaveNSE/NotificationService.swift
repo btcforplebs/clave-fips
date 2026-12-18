@@ -28,6 +28,11 @@ private struct SigningResult {
     let status: Status
 }
 
+/// Fails closed since M4 (Tron, M4 review nit 1): with no shared Keychain
+/// group, this extension reads its own default group, which holds no nsec
+/// and no signer state. `SharedKeychain.loadNsec` finds nothing, so every
+/// push is dropped with `.noEvents` and nothing is signed here. FIPS-only
+/// drops pushes even earlier. Kept for now; a later step deletes it.
 class NotificationService: UNNotificationServiceExtension {
 
     var contentHandler: ((UNNotificationContent) -> Void)?
