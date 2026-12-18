@@ -187,17 +187,23 @@ enum SharedStorage {
         guard let arr = defaults.array(forKey: SharedConstants.blockedKindsKey) as? [Int] else {
             return defaultProtectedKinds
         }
-        if defaults.integer(forKey: protectedKindsVersionKey) < protectedKindsVersion {
-            let migrated = Set(arr).union(protectedKindsAddedInV2)
+        guard defaults.integer(forKey: protectedKindsVersionKey) < protectedKindsVersion else { return Set(arr) }
+        // Migrate under the storage lock and re-read inside it, so an edit
+        // the app or the tunnel writes meanwhile isn't overwritten.
+        return locked {
+            let current = Set(defaults.array(forKey: SharedConstants.blockedKindsKey) as? [Int] ?? arr)
+            guard defaults.integer(forKey: protectedKindsVersionKey) < protectedKindsVersion else { return current }
+            let migrated = current.union(protectedKindsAddedInV2)
             setProtectedKinds(migrated)
             return migrated
         }
-        return Set(arr)
     }
 
     static func setProtectedKinds(_ kinds: Set<Int>) {
-        defaults.set(Array(kinds), forKey: SharedConstants.blockedKindsKey)
-        defaults.set(protectedKindsVersion, forKey: protectedKindsVersionKey)
+        locked {
+            defaults.set(Array(kinds), forKey: SharedConstants.blockedKindsKey)
+            defaults.set(protectedKindsVersion, forKey: protectedKindsVersionKey)
+        }
     }
 
     // MARK: - Multi-account filtered readers
