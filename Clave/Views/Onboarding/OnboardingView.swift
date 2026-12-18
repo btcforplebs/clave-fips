@@ -6,6 +6,7 @@ struct OnboardingView: View {
     @State private var nsecInput = ""
     @State private var errorMessage = ""
     @State private var showThrowawayConfirm = false
+    @State private var showNsec = false
 
     var body: some View {
         NavigationStack {
@@ -183,10 +184,30 @@ struct OnboardingView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "key.fill")
                             .foregroundStyle(.secondary)
-                        TextField("nsec1... or hex secret key", text: $nsecInput)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .font(.system(.body, design: .monospaced))
+                        // Hidden like a password; the eye shows it to check a paste.
+                        Group {
+                            if showNsec {
+                                TextField("nsec1... or hex secret key", text: $nsecInput)
+                            } else {
+                                SecureField("nsec1... or hex secret key", text: $nsecInput)
+                            }
+                        }
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .font(.system(.body, design: .monospaced))
+                        .accessibilityIdentifier("onboarding.nsecField")
+
+                        Button {
+                            showNsec.toggle()
+                        } label: {
+                            Image(systemName: showNsec ? "eye.slash" : "eye")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(showNsec ? "Hide key" : "Show key")
+                        .accessibilityIdentifier("onboarding.nsecEyeToggle")
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
@@ -345,6 +366,7 @@ struct OnboardingView: View {
             try appState.importKey(nsec: nsecInput, source: .onboardingImport)
             errorMessage = ""
             nsecInput = ""
+            showNsec = false
             step = 2
         } catch {
             errorMessage = "Invalid key: \(error.localizedDescription)"
