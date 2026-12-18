@@ -17,7 +17,7 @@ private let logger = Logger(subsystem: "dev.nostr.clave", category: "nc-sweep")
 ///   2. NSE doesn't run at all (cold-launch race, 30s budget exceeded, or
 ///      iOS skips spawning it under load). iOS then renders the proxy's
 ///      original APNs payload — which uses single SPACE characters
-///      (`relay-proxy/proxy.js` `alert: { title: " ", body: " " }`) so NSE
+///      (Clave's push proxy, `alert: { title: " ", body: " " }`) so NSE
 ///      has something to override. A single-space title is NOT `.isEmpty`,
 ///      hence the trim.
 ///

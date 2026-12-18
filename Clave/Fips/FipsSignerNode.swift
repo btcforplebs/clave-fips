@@ -99,6 +99,15 @@ final class FipsSignerNode {
         }
     }
 
+    /// Forgets the pinned node and asks again: the node that answers now is
+    /// the one pinned.
+    func forgetPinnedNode() async {
+        logger.notice("[node] pinned FIPS Node forgotten from Settings")
+        FipsNodePin.forget()
+        nodeNpub = ""
+        await refresh()
+    }
+
     /// The pairing link for `signerPubkey`, or nil until FIPS Node is up.
     func bunkerURI(signerPubkey: String, secret: String) -> String? {
         guard state == .running else { return nil }
@@ -114,6 +123,13 @@ nonisolated enum FipsNodePin {
     static var pinned: String? {
         get { UserDefaults.standard.string(forKey: key) }
         set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+
+    /// Forget the pinned node, so the next node that proves its key is
+    /// trusted. For after a FIPS Node key reset or reinstall, or when another
+    /// app answered first (audit round 2, S7). Settings asks before this.
+    static func forget() {
+        UserDefaults.standard.removeObject(forKey: key)
     }
 }
 

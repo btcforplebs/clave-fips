@@ -10,8 +10,7 @@ import Security
 /// 2. Test fixture for exercising AppState's account lifecycle without
 ///    waiting for the Stage C UI sprint — generate test accounts, switch
 ///    between them, delete them, all using the real production code paths.
-/// 3. Plumbing-verification harness for end-to-end testing on internal
-///    TestFlight against the test proxy (`proxy-test.clave.casa`).
+/// 3. Plumbing check on internal TestFlight builds.
 ///
 /// Stage C will replace this with a real account picker UX. This view
 /// stays as a dev tool.
@@ -27,7 +26,6 @@ struct MultiAccountDiagnosticsView: View {
             accountsListSection
             testActionsSection
             migrationDiagnosticsSection
-            l1BindingSection
         }
         .navigationTitle("Multi-Account")
         .navigationBarTitleDisplayMode(.inline)
@@ -166,7 +164,7 @@ struct MultiAccountDiagnosticsView: View {
             }
             .disabled(appState.currentAccount == nil)
 
-            Text("Generated test accounts use a random keypair and auto-register with the configured proxy. Delete them via the row buttons above when done.")
+            Text("Generated test accounts use a random keypair and stay on this phone. Delete them with the row buttons above when done.")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
         }
@@ -225,22 +223,6 @@ struct MultiAccountDiagnosticsView: View {
             Text(present ? "PRESENT" : "absent")
                 .font(.footnote.bold())
                 .foregroundStyle(present ? .red : .secondary)
-        }
-    }
-
-    // MARK: - L1 binding
-
-    private var l1BindingSection: some View {
-        Section("L1 foreground sub") {
-            let l1Pubkey = ForegroundRelaySubscription.shared.currentRelays.isEmpty
-                ? "(not started)"
-                : truncated(SharedConstants.sharedDefaults.string(forKey: SharedConstants.currentSignerPubkeyHexKey) ?? "")
-            labeled("Bound to", value: l1Pubkey)
-            labeled("State", value: ForegroundRelaySubscription.shared.state.rawValue)
-
-            Text("L1 in v1 binds to the current account at start time. Switching account during a foreground session does NOT auto-restart L1 — restart from the L1 Diagnostics view if needed.")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
         }
     }
 

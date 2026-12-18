@@ -33,7 +33,9 @@ struct ClaveApp: App {
 
     @MainActor
     private func handleDeeplink(url: URL, via entry: String) {
-        logger.notice("[Deeplink] received via \(entry, privacy: .public): \(url.absoluteString, privacy: .public)")
+        // Scheme public, the rest private: a link can carry a pairing secret
+        // (audit round 2, N4).
+        logger.notice("[Deeplink] received via \(entry, privacy: .public): \(url.scheme ?? "?", privacy: .public) link \(url.absoluteString, privacy: .private)")
         NotificationCenter.default.post(name: .deeplinkReceived, object: url)
     }
 }

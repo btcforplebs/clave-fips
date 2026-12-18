@@ -4,16 +4,11 @@ enum SharedConstants {
     static let appGroup = "group.dev.nostr.clavefips"
     static let keychainService = "dev.nostr.clavefips.shared"
     static let keychainAccount = "signer-nsec"
-    /// Legacy relay + push proxy hosts. Nothing in Meshign dials them
-    /// (FipsOnly); they stay only while LightSigner still names them.
+    /// Clave's old default relay. Nothing in Meshign dials it (FipsOnly
+    /// refuses every relay path); it stays only as the fallback name in the
+    /// push path and the foreground relay subscription, both dead in
+    /// Meshign, and goes when ClaveNSE and that push path are removed.
     static let relayURL = "wss://relay.powr.build"
-    /// Base URL for the clave.casa kind:0 profile editor.
-    /// Tap target for the "Edit on clave.casa" row in AccountDetailView.
-    /// Construct full link as `\(claveCasaEditBaseURL)#bunker=<URL-encoded-bunker-uri>`.
-    /// Fragment (#) ensures the bunker URI never reaches Cloudflare logs;
-    /// clave.casa parses client-side and `history.replaceState`-scrubs after parse.
-    static let claveCasaEditBaseURL: String = "https://clave.casa/edit"
-    static let defaultProxyURL = "https://proxy.clave.casa"
 
     // UserDefaults keys
     static let signerPubkeyHexKey = "signerPubkeyHex"

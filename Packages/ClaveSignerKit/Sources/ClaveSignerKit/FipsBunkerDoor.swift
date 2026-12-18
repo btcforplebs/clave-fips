@@ -21,7 +21,10 @@ private let logger = Logger(subsystem: "dev.nostr.clave", category: "fips-door")
 /// Nothing is stored or forwarded. Answers no such connection took yet are
 /// held for `bufferTTL` and replayed only to a connection that proves that
 /// client, so a client that reconnects mid-request still gets them.
-/// Each connection has at most `maxInFlight` requests being signed at once.
+/// Each connection has at most `maxInFlight` requests being verified at once.
+/// When every slot is taken, `reservedSlots` more stay for paired clients:
+/// a connection in one is kept only if its first EVENT proves a paired
+/// client (audit round 2, S6).
 nonisolated final class FipsBunkerDoor: @unchecked Sendable {
     static let shared = FipsBunkerDoor()
 
@@ -42,6 +45,20 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
     /// first request. Without it a loop of fresh connections evicted a real
     /// client before it could prove itself (Tron audit #6).
     static let grace: TimeInterval = 3
+    /// Slots past `maxConnections` that only a paired client can keep: a
+    /// churn of fresh mesh connections fills every normal slot, so a paired
+    /// client reconnecting needs a way in (audit round 2, S6). A connection
+    /// in one must send a request from a paired client within
+    /// `reserveProveWithin`; its first EVENT decides, anything else closes it.
+    static let reservedSlots = 2
+    static let reserveProveWithin: TimeInterval = 5
+    /// Requests being signed at once, across the whole door. Over it a
+    /// request is dropped silently after the same OK, so the wire looks the
+    /// same and a flood can't pile up signer runs in the tunnel (Tron, #17).
+    static let maxDispatching = 16
+    /// Of those, the last few only a client paired with that account can
+    /// take, so a stranger's flood can't crowd a paired client out.
+    static let pairedDispatchReserve = 4
 
     private let queue = DispatchQueue(label: "dev.nostr.clave.fips-door")
     private var listener: NWListener?
@@ -51,6 +68,8 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
     /// Request ids taken recently: a replayed request proves nothing.
     private var seenIds: [String] = []
     private var seenSet: Set<String> = []
+    /// Requests in `dispatch` now (on `queue`).
+    private var dispatching = 0
 
     /// Requests taken, for the Settings row.
     private(set) var requestsTaken = 0
@@ -66,7 +85,15 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         /// A stranger's key proves nothing (anyone can sign a request).
         var paired = false
         var inFlight = 0
-        init(_ nw: NWConnection) { self.nw = nw }
+        /// Came in on a reserved slot: its first EVENT must prove a paired
+        /// client, or the connection is closed.
+        let reserve: Bool
+        /// A reserve connection's first EVENT is being checked.
+        var deciding = false
+        /// EVENTs that came while `deciding`: run once the first proves a
+        /// paired client, dropped with the connection if it doesn't.
+        var waiting: [[String: Any]] = []
+        init(_ nw: NWConnection, reserve: Bool) { self.nw = nw; self.reserve = reserve }
     }
 
     var port: UInt16 { queue.sync { boundPort } }
@@ -118,6 +145,7 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
             conns.removeAll()
             held.removeAll()
             boundPort = 0
+            peakDispatching = 0
         }
     }
 
@@ -125,8 +153,12 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
 
     private func accept(_ nw: NWConnection) {
         let open = Array(conns)
-        switch Self.room(open.map { (paired: $0.value.paired, opened: $0.value.opened) }, now: Date()) {
+        var reserve = false
+        switch Self.room(open.map { (paired: $0.value.paired, opened: $0.value.opened, reserve: $0.value.reserve) }, now: Date()) {
         case .accept: break
+        case .reserve:
+            logger.notice("[door] full, taking one on a slot kept for paired clients")
+            reserve = true
         case .refuse:
             logger.warning("[door] full of proven or new connections, refusing one")
             nw.cancel()
@@ -136,9 +168,9 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
             conns[open[i].key] = nil
             open[i].value.nw.cancel()
         }
-        let c = Conn(nw)
+        let c = Conn(nw, reserve: reserve)
         conns[ObjectIdentifier(c)] = c
-        queue.asyncAfter(deadline: .now() + Self.proveWithin) { [weak self, weak c] in
+        queue.asyncAfter(deadline: .now() + (reserve ? Self.reserveProveWithin : Self.proveWithin)) { [weak self, weak c] in
             guard let self, let c, !c.paired, self.conns[ObjectIdentifier(c)] != nil else { return }
             self.conns[ObjectIdentifier(c)] = nil
             c.nw.cancel()
@@ -226,58 +258,125 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         guard !id.isEmpty, !seenSet.contains(id) else {
             send(["OK", id, false, "duplicate: already taken"], to: c); return
         }
+        // A reserve connection is judged on its first EVENT: later ones
+        // wait for the decision, so nothing from a stranger reaches the
+        // signer through a reserved slot.
+        if c.deciding {
+            guard c.waiting.count < Self.maxInFlight else {
+                send(["OK", id, false, "rate-limited: too many requests in flight"], to: c); return
+            }
+            c.waiting.append(ev)
+            return
+        }
         guard c.inFlight < Self.maxInFlight else {
             send(["OK", id, false, "rate-limited: too many requests in flight"], to: c); return
         }
         c.inFlight += 1
+        let decides = c.reserve && !c.paired
+        if decides { c.deciding = true }
         Task.detached(priority: .userInitiated) { [weak self] in
             // The signature first, before anything about this phone's
             // accounts: a stranger learns nothing about which npubs this node
-            // signs for (Tron audit #7).
-            let valid = await MainActor.run { LightEvent.verify(event: ev) }
+            // signs for (Tron audit #7). Off the main thread: a flood of
+            // requests must not queue up on the tunnel's one main actor
+            // (audit round 2, N2).
+            let valid = Self.verify(ev)
             guard let self else { return }
             // Only the first `p` tag names the account: one keychain read per
             // message, however many tags it carries.
             let target = valid ? Self.pTags(ev).first : nil
             let hosted = target.map { Self.isHosted($0) } ?? false
+            let client = (ev["pubkey"] as? String)?.lowercased()
+            // A reserve slot is kept only by a client already paired with
+            // the account (`connect` with a secret needs a normal slot).
+            let pairedClient: Bool = {
+                guard hosted, let target, let client else { return false }
+                return Self.isPaired(target, client)
+            }()
+            let provesPaired = decides && pairedClient
             // Ids are remembered only once verified, so junk cannot push a
             // real request out of the seen list.
             let taken: Bool = self.queue.sync {
-                guard valid, let client = (ev["pubkey"] as? String)?.lowercased() else {
-                    c.inFlight -= 1
+                // The slot is free once the OK is out, hosted or not, so a
+                // run of slow requests looks the same for an account that is
+                // here and one that isn't (round 1 #7 residual).
+                c.inFlight -= 1
+                if decides { c.deciding = false }
+                guard valid, let client else {
                     self.send(["OK", id, false, "invalid: bad signature"], to: c)
+                    self.closeIfUnproven(c, decides: decides)
                     return false
                 }
                 guard !self.seenSet.contains(id) else {
-                    c.inFlight -= 1
                     self.send(["OK", id, false, "duplicate: already taken"], to: c)
+                    self.closeIfUnproven(c, decides: decides)
                     return false
                 }
                 self.remember(id)
                 // Hosted or not, a signed request gets the same OK: one for
                 // an account that isn't here is dropped after it.
                 self.send(["OK", id, true, ""], to: c)
-                guard hosted, let account = target else {
-                    c.inFlight -= 1
-                    return false
+                if decides {
+                    guard provesPaired else { self.closeIfUnproven(c, decides: true); return false }
+                    c.paired = true
+                    let later = c.waiting
+                    c.waiting = []
+                    self.queue.async { for e in later { self.take(e, from: c) } }
                 }
+                guard hosted, let account = target else { return false }
                 c.clients.insert(client)
                 self.markPaired(c, account: account, client: client)
-                self.requestsTaken += 1
                 self.replayHeld(to: c)
+                // Same OK either way: over the cap the request is dropped.
+                guard Self.mayDispatch(running: self.dispatching, paired: pairedClient) else {
+                    // A new pairing's `connect` comes from a key not paired
+                    // yet, so a stranger flood can drop it here: the client
+                    // gets OK and no answer, and has to try again.
+                    logger.warning("[door] signer busy, dropping a request from \(pairedClient ? "a paired" : "an unpaired", privacy: .public) client (an unpaired one may be a new pairing's connect)")
+                    return false
+                }
+                self.dispatching += 1
+                self.peakDispatching = max(self.peakDispatching, self.dispatching)
+                self.requestsTaken += 1
                 return true
             }
             guard taken, let target else { return }
-            await FipsDoorDispatch.process(ev, signerPubkey: target)
+            await Self.dispatch(ev, target)
             self.queue.async {
-                c.inFlight -= 1
+                self.dispatching -= 1
                 // A `connect` with the secret pairs during dispatch: mark the
                 // connection now, not on the client's next request.
-                if let client = (ev["pubkey"] as? String)?.lowercased() {
-                    self.markPaired(c, account: target, client: client)
-                }
+                if let client { self.markPaired(c, account: target, client: client) }
             }
         }
+    }
+
+    /// Hand-off to the signer. Tests swap it.
+    nonisolated(unsafe) static var dispatch: @Sendable ([String: Any], String) async -> Void = {
+        await FipsDoorDispatch.process($0, signerPubkey: $1)
+    }
+    /// Pure: whether one more request may go to the signer while `running`
+    /// are. Strangers stop `pairedDispatchReserve` short of the cap.
+    static func mayDispatch(running: Int, paired: Bool,
+                            max: Int = maxDispatching, reserve: Int = pairedDispatchReserve) -> Bool {
+        running < (paired ? max : max - reserve)
+    }
+
+    /// Most requests in `dispatch` at once since start. Tests read it.
+    private(set) var peakDispatching = 0
+    var peakDispatchingNow: Int { queue.sync { peakDispatching } }
+
+    /// Signature check. Tests swap it.
+    nonisolated(unsafe) static var verify: ([String: Any]) -> Bool = { LightEvent.verify(event: $0) }
+
+    /// On `queue`. A reserve connection whose first EVENT did not prove a
+    /// paired client gives its slot back.
+    private func closeIfUnproven(_ c: Conn, decides: Bool) {
+        guard decides, !c.paired else { return }
+        c.waiting = []
+        logger.notice("[door] reserved slot: first request not from a paired client, closing")
+        conns[ObjectIdentifier(c)] = nil
+        c.nw.cancel()
     }
 
     /// Whether `account` is an account on this phone (one Keychain read).
@@ -294,19 +393,27 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
     }
 
     /// What a new connection gets when the door holds `open`.
-    enum Room: Equatable { case accept, evict(Int), refuse }
+    enum Room: Equatable { case accept, evict(Int), reserve, refuse }
 
-    /// Pure: below `maxConnections`, accept. Full: the oldest connection
+    /// Pure. Reserve connections still unproven sit outside the normal
+    /// count; ones that proved a paired client count like any paired one.
+    /// Below `maxConnections`, accept. Full: the oldest normal connection
     /// with no paired client and older than `grace` makes room. Paired ones
     /// are never pushed out, and neither is one still in its grace, so a
     /// loop of fresh connections can't push a real client out before its
-    /// first request; with nothing to evict, the newcomer is refused.
-    static func room(_ open: [(paired: Bool, opened: Date)], now: Date,
-                     max: Int = maxConnections, grace: TimeInterval = grace) -> Room {
-        guard open.count >= max else { return .accept }
-        let evictable = open.indices.filter { !open[$0].paired && now.timeIntervalSince(open[$0].opened) >= grace }
-        guard let i = evictable.min(by: { open[$0].opened < open[$1].opened }) else { return .refuse }
-        return .evict(i)
+    /// first request. With nothing to evict, a free reserved slot takes the
+    /// newcomer (kept only if its first EVENT proves a paired client); with
+    /// none free it is refused.
+    static func room(_ open: [(paired: Bool, opened: Date, reserve: Bool)], now: Date,
+                     max: Int = maxConnections, grace: TimeInterval = grace,
+                     reserved: Int = reservedSlots) -> Room {
+        let unprovenReserve = open.filter { $0.reserve && !$0.paired }.count
+        guard open.count - unprovenReserve >= max else { return .accept }
+        let evictable = open.indices.filter {
+            !open[$0].paired && !open[$0].reserve && now.timeIntervalSince(open[$0].opened) >= grace
+        }
+        if let i = evictable.min(by: { open[$0].opened < open[$1].opened }) { return .evict(i) }
+        return unprovenReserve < reserved ? .reserve : .refuse
     }
 
     private func remember(_ id: String) {
