@@ -321,57 +321,6 @@ struct ConnectTabView: View {
 
 // MARK: - Scan / Paste
 
-/// The spec's pre-bind link (§1.1): `meshign://connect?client=<hex>[&name=…]`.
-/// `client` is the app's NIP-46 client pubkey (64 hex). A link naming a relay,
-/// a repeated `client`, or a client that isn't a pubkey is not a pre-bind link.
-/// `return=` is for the same-phone handoff and is ignored here.
-struct PreBindLink: Equatable {
-    let client: String
-    /// The name the link gives itself, cleaned. Never verified on Scan/Paste:
-    /// there is no opener to check, so the card says "calls itself".
-    let name: String?
-
-    init?(_ raw: String) {
-        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let c = URLComponents(string: s),
-              c.scheme?.lowercased() == "meshign", c.host?.lowercased() == "connect",
-              c.path.isEmpty || c.path == "/" else { return nil }
-        let items = c.queryItems ?? []
-        guard !items.contains(where: { $0.name.lowercased() == "relay" }) else { return nil }
-        let clients = items.filter { $0.name.lowercased() == "client" }
-        guard clients.count == 1, let hex = clients[0].value?.lowercased(),
-              hex.utf8.count == 64,
-              hex.utf8.allSatisfy({ (0x30...0x39).contains($0) || (0x61...0x66).contains($0) })
-        else { return nil } // ASCII 0-9a-f only: Character.isHexDigit takes fullwidth digits
-        client = hex
-        name = Self.clean(items.first { $0.name.lowercased() == "name" }?.value)
-    }
-
-    /// Letters, digits and a little plain punctuation, one line, at most 40
-    /// characters; nil when nothing is left (`LightSigner.cleanClientName`).
-    static func clean(_ raw: String?) -> String? { LightSigner.cleanClientName(raw) }
-
-    /// 'An app that calls itself "<name>"', or "An app" with no name.
-    var label: String { name.map { "An app that calls itself \"\($0)\"" } ?? "An app" }
-    var shortClient: String { "\(client.prefix(8))…\(client.suffix(8))" }
-
-    enum Outcome: Equatable { case allowed, alreadyAllowed, capReached }
-
-    /// Pre-binds this client for `signer` (§1.1): a fresh secret that only
-    /// this client can use, until it expires (`SharedStorage.bunkerSecretTTL`).
-    /// Nothing is granted yet. The app still has to scan Meshign's QR and
-    /// `connect` with that secret; the pairing is made then, as for any
-    /// bunker connect. An existing pairing is left as it is.
-    @discardableResult
-    func allow(signer: String) -> Outcome {
-        switch SharedStorage.preBind(client: client, signer: signer) {
-        case .bound: .allowed
-        case .alreadyPaired: .alreadyAllowed
-        case .capReached: .capReached
-        }
-    }
-}
-
 /// What a scanned or pasted code is, as far as a FIPS-only signer cares.
 enum ConnectCode: Equatable {
     case preBind(PreBindLink) // §1.1 pre-bind: accepted, stored on Allow

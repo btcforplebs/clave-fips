@@ -30,6 +30,9 @@ extension AppState {
             let now = Date().timeIntervalSince1970
             onboardingConnectStash.store(parsed, now: now)
             onboardingConnectBanner = parsed
+        case .meshignConnect(let url):
+            // A malformed client key leaves nothing to ask about.
+            if let handoff = ConnectHandoff(url) { pendingConnectHandoff = handoff }
         case .ignore:
             break
         }

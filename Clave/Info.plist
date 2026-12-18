@@ -18,6 +18,14 @@
 				<string>clavefips</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>app.meshign.connect</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>meshign</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>
