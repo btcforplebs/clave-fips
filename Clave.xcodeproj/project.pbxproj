@@ -64,8 +64,6 @@
 		C1A7F1D5000000000000F002 /* FipsResponseRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A7F1D5000000000000F001 /* FipsResponseRoute.swift */; };
 		C1A7F1D5000000000000F003 /* FipsResponseRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A7F1D5000000000000F001 /* FipsResponseRoute.swift */; };
 		C1A7F1D5000000000000F012 /* FipsOnly.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A7F1D5000000000000F011 /* FipsOnly.swift */; };
-		C1A7F1D5000000000000F032 /* FipsOutbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A7F1D5000000000000F031 /* FipsOutbox.swift */; };
-		C1A7F1D5000000000000F033 /* FipsOutbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A7F1D5000000000000F031 /* FipsOutbox.swift */; };
 		C1A7F1D5000000000000F022 /* SharedKV.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A7F1D5000000000000F021 /* SharedKV.swift */; };
 		C1A7F1D5000000000000F023 /* SharedKV.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A7F1D5000000000000F021 /* SharedKV.swift */; };
 		C1A7F1D5000000000000F013 /* FipsOnly.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A7F1D5000000000000F011 /* FipsOnly.swift */; };
@@ -143,7 +141,6 @@
 		F60FCE002F8BCAE3000FAC0A /* ForegroundRelaySubscription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForegroundRelaySubscription.swift; sourceTree = "<group>"; };
 		C1A7F1D5000000000000F001 /* FipsResponseRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FipsResponseRoute.swift; sourceTree = "<group>"; };
 		C1A7F1D5000000000000F021 /* SharedKV.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedKV.swift; sourceTree = "<group>"; };
-		C1A7F1D5000000000000F031 /* FipsOutbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FipsOutbox.swift; sourceTree = "<group>"; };
 		C1A7F1D5000000000000F011 /* FipsOnly.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FipsOnly.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -269,7 +266,6 @@
 				EF3D7A5B2F8BD020005A6545 /* LightRelay.swift */,
 				EF3D7A5C2F8BD020005A6545 /* LightSigner.swift */,
 				C1A7F1D5000000000000F011 /* FipsOnly.swift */,
-				C1A7F1D5000000000000F031 /* FipsOutbox.swift */,
 				C1A7F1D5000000000000F021 /* SharedKV.swift */,
 				C1A7F1D5000000000000F001 /* FipsResponseRoute.swift */,
 				9A86C31C5FB323E8838E1B3B /* NIP44v3.swift */,
@@ -487,7 +483,6 @@
 				EF1963B89F3A6472380F1E0A /* LightRelay.swift in Sources */,
 				EF85F076F6C02095C4B6D9C4 /* LightSigner.swift in Sources */,
 				C1A7F1D5000000000000F013 /* FipsOnly.swift in Sources */,
-				C1A7F1D5000000000000F033 /* FipsOutbox.swift in Sources */,
 				C1A7F1D5000000000000F023 /* SharedKV.swift in Sources */,
 				C1A7F1D5000000000000F003 /* FipsResponseRoute.swift in Sources */,
 				DE7E10B2DE7E10B2DE7E10B2 /* DeveloperSettings.swift in Sources */,
@@ -532,7 +527,6 @@
 				EF3D7A6B2F8BD0FD005A6545 /* LightCrypto.swift in Sources */,
 				EF3D7A6E2F8BD146005A6545 /* LightSigner.swift in Sources */,
 				C1A7F1D5000000000000F012 /* FipsOnly.swift in Sources */,
-				C1A7F1D5000000000000F032 /* FipsOutbox.swift in Sources */,
 				C1A7F1D5000000000000F022 /* SharedKV.swift in Sources */,
 				C1A7F1D5000000000000F002 /* FipsResponseRoute.swift in Sources */,
 				EF3D7A6A2F8BD0D1005A6545 /* Bech32.swift in Sources */,

@@ -715,7 +715,7 @@ enum SharedStorage {
     enum ProcessedStatus { case markedNew, alreadyProcessed }
 
     /// The FIPS door takes events up to ±`requestMaxSkew` s from now
-    /// (`FipsBunkerDoor.maxSkew` in ClaveSignerKit; change both together).
+    /// (`FipsBunkerDoor.maxSkew`; change both together).
     static let requestMaxSkew: Double = 120
     /// Audit round 2, N1: an id is kept for at least 2 × the door's skew, so
     /// a request can't be replayed while the door would still take it. The
@@ -795,10 +795,9 @@ enum SharedStorage {
     // MARK: - Cross-process lock
     //
     // The signer's lists live in the Keychain and are read, changed and
-    // written whole. Two processes write them: the FIPS Node tunnel (the
-    // door) and this app (unpair, pre-bind, new secret). An NSLock covers
-    // one process only, so a touch in the tunnel could write back a row the
-    // app had just removed. `locked` adds a lock item in the shared Keychain
+    // written whole. Until F2/M4 the FIPS Node tunnel wrote them too; now
+    // only Meshign does, but the lock stays (an NSLock covers one process,
+    // and the NSE is another). `locked` adds a lock item in the Keychain
     // group: SecItemAdd is atomic, so only one process holds it. A holder
     // that died leaves it behind, so a lock older than `lockStaleAfter` is
     // broken. Breaking matches the stale item's own token (kept in
@@ -850,7 +849,6 @@ enum SharedStorage {
             kSecAttrService as String: lockService,
             kSecAttrAccount as String: lockAccount,
         ]
-        if let g = SharedKV.accessGroup { q[kSecAttrAccessGroup as String] = g }
         return q
     }
 

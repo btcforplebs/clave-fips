@@ -1,11 +1,5 @@
 import XCTest
-// One source for both builds: the app's ClaveTests and the package's
-// ClaveSignerKitTests (a symlink here until the package is deleted, M4).
-#if canImport(ClaveSignerKit)
-@testable import ClaveSignerKit
-#else
 @testable import Clave
-#endif
 
 /// Tron's pre-public audit items #6 (eviction) and #7 (door side).
 final class DoorRulesTests: XCTestCase {

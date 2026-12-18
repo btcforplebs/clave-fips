@@ -32,9 +32,9 @@ Meshign is a fork of [Clave](https://github.com/DocNR/clave). If the issue is al
 **In scope:**
 
 - The Meshign iOS app
-- `Packages/ClaveSignerKit`: the signer and the NIP-46 door on mesh port 4846 that the FIPS Node tunnel runs
+- The NIP-46 door on mesh port 4846 (`Clave/Fips/Door/`) and locked signing (`Clave/Fips/LockedSign/`), both in the app
 - Signing and crypto code in `Shared/`: NIP-46 (`LightSigner`), NIP-44 and NIP-04, BIP-340 Schnorr, HKDF, HMAC
-- Key handling: Keychain attributes and the Keychain group shared with the FIPS Node tunnel, export, clipboard, app-switcher snapshots
+- Key handling: Keychain attributes (the app's own group, shared with no other app), export, clipboard, app-switcher snapshots
 - Pairing: the one-time secret, its expiry and lock, Scan/Paste, the `meshign://connect` handoff, trust levels and per-kind rules
 - FIPS-only: any path that reaches a Nostr relay, a push server or the network outside the mesh
 

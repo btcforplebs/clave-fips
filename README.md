@@ -90,9 +90,9 @@ Until these are closed, try Meshign with a secondary key first.
 
 We'd like people outside this team to try to break Meshign. Please focus on:
 
-- **Keys:** how the nsec is stored, shared with the FIPS Node tunnel, exported and deleted (`Shared/SharedKeychain.swift`, `Shared/SharedKV.swift`, `Clave/Views/Settings/ExportKeySheet.swift`).
+- **Keys:** how the nsec is stored (Meshign's own Keychain, shared with no other app), exported and deleted (`Shared/SharedKeychain.swift`, `Shared/SharedKV.swift`, `Clave/Views/Settings/ExportKeySheet.swift`).
 - **Pairing:** the one-time secret, its expiry and lock, Scan/Paste, the `meshign://connect` handoff, trust levels and per-kind rules (`Shared/LightSigner.swift`, `Shared/SharedStorage.swift`, `Shared/ClientPermissions.swift`, `Clave/Views/Connect/`).
-- **The door on mesh port 4846:** what a stranger on the mesh can do with it, from probing to flooding (`Packages/ClaveSignerKit/Sources/ClaveSignerKit/FipsBunkerDoor.swift`).
+- **The door on mesh port 4846:** what a stranger on the mesh can do with it, from probing to flooding (`Clave/Fips/Door/FipsBunkerDoor.swift`, and how requests reach it while Meshign sleeps: `Clave/Fips/LockedSign/`).
 - **FIPS-only refusals:** any path that reaches a relay, a push server or the network outside the mesh (`Shared/FipsOnly.swift` and the paths it guards).
 - **Encryption:** NIP-44 and NIP-04 as Meshign uses them (`Shared/LightCrypto.swift`, `Shared/NIP44v3*`).
 
@@ -109,12 +109,13 @@ The FIPS Node app, the FIPS mesh itself and iOS are out of scope here. Tell us a
 | Path | What it holds |
 |---|---|
 | `Clave/` | The SwiftUI app: accounts, pairing, approvals, activity, settings. `Clave/Fips/` holds the FIPS Node bridge and pairing link. |
-| `Packages/ClaveSignerKit` | The part the FIPS Node tunnel runs: `ClaveSignerHost`, the NIP-46 door (`FipsBunkerDoor`) and dispatch. `Sources/ClaveSignerKit/Shared/` links to `Shared/`, so the tunnel signs with the same code the app tests. |
-| `Shared/` | Signing code shared by the app and the tunnel: `LightSigner` (NIP-46), `LightCrypto` and `NIP44v3*` (encryption), `ClientPermissions`, `SharedKV` (signer state in the Keychain), `FipsOutbox` |
+| `Clave/Fips/Door/` | The NIP-46 door (`FipsBunkerDoor`) and dispatch, run in the app. |
+| `Clave/Fips/LockedSign/` | How FIPS Node's parked service hands mesh :4846 to the door, and wakes Meshign while it sleeps (`docs/LOCKED_SIGN_PARK_WIRE.md`). |
+| `Shared/` | Signing code shared by the app and its NSE: `LightSigner` (NIP-46), `LightCrypto` and `NIP44v3*` (encryption), `ClientPermissions`, `SharedKV` (signer state in the Keychain) |
 | `ClaveNSE/` | Clave's notification extension. It isn't used for FIPS signing. |
-| `docs/FIPS_SIGNER.md` | How the signer runs inside the tunnel, the keys, the link and approvals |
+| `docs/FIPS_SIGNER.md` | The old design (signer inside the tunnel), kept for history: superseded by the parked service |
 
-The code keeps Clave's target, module and package names (`Clave`, `ClaveNSE`, `ClaveSignerKit`) so that changes can still be compared with and merged from upstream. Only the name users see is Meshign.
+The code keeps Clave's target and module names (`Clave`, `ClaveNSE`) so that changes can still be compared with and merged from upstream. Only the name users see is Meshign.
 
 ### IDs
 
@@ -123,11 +124,9 @@ The code keeps Clave's target, module and package names (`Clave`, `ClaveNSE`, `C
 | App bundle ID | `dev.nostr.ClaveFIPS` |
 | Notification extension | `dev.nostr.ClaveFIPS.ClaveNSE` |
 | Tests | `dev.nostr.ClaveFIPSTests`, `dev.nostr.ClaveFIPSUITests` |
-| Keychain group | `$(AppIdentifierPrefix)dev.nostr.clavefips.shared`, also carried by the FIPS Node tunnel |
-| App Group | none: signer state is in the Keychain group |
+| Keychain group | none named: the app's own default group (its app id); nothing else reads it |
+| App Group | none: signer state is in the Keychain |
 | URL scheme | `meshign://` (the `connect` handoff only) |
-
-Meshign and FIPS Node must be signed by the same team, because they share the Keychain group.
 
 ### Build
 
@@ -144,10 +143,9 @@ Run the tests:
 xcodebuild test -project Clave.xcodeproj -scheme Clave \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
   -only-testing:ClaveTests
-swift test --package-path Packages/ClaveSignerKit
 ```
 
-To sign end to end you need the FIPS Node tunnel (fips-apple), which builds `ClaveSignerKit` from this repo. `docs/FIPS_SIGNER.md` describes a simulator setup that stands in for the tunnel.
+To sign end to end you need FIPS Node (fips-apple) with its parked service (`park.*` in its `docs/BRIDGE_CONTRACT.md`): it serves mesh TCP 4846 only while Meshign is registered.
 
 Debug-only hooks (`Clave/Fips/FipsTestHooks.swift`): `CLAVE_TEST_NSEC`, `CLAVE_TEST_APPROVE_ALL=1` and `CLAVE_TEST_WIPE=1`.
 

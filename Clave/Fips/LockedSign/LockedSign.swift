@@ -9,9 +9,12 @@ private let logger = Logger(subsystem: "dev.nostr.clave", category: "locked-sign
 /// parks requests for it while it sleeps (PLANS/MESHIGN_LOCKED_SIGN_BUILD_PLAN
 /// _2026_12_18.md). The key never leaves Meshign; the node routes bytes.
 ///
-/// OFF by default. While FIPS Node still runs the signer in its tunnel (until
-/// step F2) it doesn't answer `park.register`, so this stays `.unsupported`
-/// even when switched on, and the tunnel's door keeps signing as today.
+/// Since F2 FIPS Node runs no signer: mesh :4846 is served only while
+/// Meshign holds a `park.register`. So Meshign registers and opens the live
+/// line every time it comes to the foreground, whatever the setting, and
+/// signs on its own door. The setting (OFF by default) adds the parked
+/// downloads that wake Meshign while it sleeps; off, a request that comes
+/// while Meshign is suspended waits for it (the node's one alert says so).
 @MainActor
 @Observable
 final class LockedSign {
@@ -58,11 +61,11 @@ final class LockedSign {
 
     /// On launch and each time Meshign comes to the foreground.
     func foreground() async {
-        guard isEnabled else { state = .off; return }
-        guard let reg = await register() else { return }
         useDoor()
+        guard let reg = await register() else { return }
         line.open(reg)
         line.foregrounded()
+        guard isEnabled else { state = .off; return }
         pool.refill(foreground: true) { [weak self] have, added in
             self?.state = .ready(parked: have + added)
         }
@@ -147,10 +150,9 @@ final class LockedSign {
 
     // MARK: - Door and node
 
-    /// True while replies go to the in-app door (FipsSignerNode leaves it).
-    private(set) var doorWired = false
+    private var doorWired = false
 
-    /// Replies go to the in-app door (not the tunnel's, through FipsOutbox).
+    /// Replies go to the in-app door, the only one since F2.
     private func useDoor() {
         guard !doorWired else { return }
         doorWired = true
@@ -160,18 +162,12 @@ final class LockedSign {
         }
     }
 
+    /// The setting went off: the parked downloads are cancelled so the node
+    /// stops waking Meshign. The registration, live line and door stay: they
+    /// are how Meshign signs at all while it is open.
     private func turnOff() {
         state = .off
-        line.close("turned off")
-        if doorWired {
-            doorWired = false
-            FipsResponseRoute.setDeliver { FipsOutbox.post($0) }
-            FipsDoorDispatch.onResult = nil
-        }
-        // Parked downloads are cancelled so the node stops waking Meshign.
         slots.cancelAll()
-        Self.savedRegistration = nil
-        registration = nil
     }
 
     private func register() async -> ParkWire.Registration? {

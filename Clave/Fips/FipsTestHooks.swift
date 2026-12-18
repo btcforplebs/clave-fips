@@ -62,7 +62,6 @@ enum FipsTestHooks {
         for pk in SharedKeychain.listAllPubkeys() { SharedKeychain.deleteNsec(for: pk) }
         var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                 kSecAttrService as String: SharedKV.service]
-        if let g = SharedKV.accessGroup { q[kSecAttrAccessGroup as String] = g }
         let kvDelete = SecItemDelete(q as CFDictionary)
         q[kSecReturnAttributes as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitAll

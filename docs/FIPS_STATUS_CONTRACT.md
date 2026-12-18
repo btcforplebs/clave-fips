@@ -12,8 +12,8 @@ datagram per request, `status` for the node npub (fips-apple
 `docs/BRIDGE_CONTRACT.md`, `FipsNodeBridge` in `Clave/Fips/FipsSignerNode.swift`).
 The peer view goes there too, as a new read-only op, `mesh`.
 
-Why not a status blob in the shared Keychain group
-(`525WQ48Y72.dev.nostr.clavefips.shared`):
+Why not a status blob in a Keychain group shared with the tunnel (the
+old `dev.nostr.clavefips.shared`, removed in M4/F2):
 
 - That group holds the nsecs and the signer's state. Giving the tunnel a
   writer that runs every few seconds next to them widens what can go wrong

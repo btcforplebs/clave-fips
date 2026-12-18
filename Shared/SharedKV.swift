@@ -1,29 +1,18 @@
 import Foundation
 import Security
 
-/// The signer's shared state (clients, permissions, pending requests, the
-/// activity log, ...) in the Keychain instead of App Group UserDefaults.
+/// The signer's state (clients, permissions, pending requests, the activity
+/// log, ...) in the Keychain instead of UserDefaults.
 ///
-/// Why: the signer runs inside the FIPS Node tunnel, a different app. The two
-/// apps share no App Group (none can be made for this team), but a Keychain
-/// access group needs no portal step: both apps' profiles allow
-/// `<team>.*`. Clave FIPS, its NSE and the FIPS Node **tunnel** (not the FIPS
-/// Node app) carry `<team>.dev.nostr.clavefips.shared`, where the nsec
-/// already lives.
-///
-/// One generic-password item per key (service `dev.nostr.clavefips.kv`),
-/// readable after first unlock, this device only, so the tunnel can sign
-/// while the phone is locked. The API is the slice of `UserDefaults` the
-/// app uses, so call sites read the same. Values are property-list types.
-/// A process with a different default Keychain group (the tunnel) names the
-/// group in its Info.plist (`ClaveKeychainGroup`) so writes land in the
-/// shared one.
+/// In Meshign's own default Keychain group (its app id): no shared group,
+/// and no other app or tunnel reads it (M4; FIPS Node runs no signer since
+/// F2). One generic-password item per key (service `dev.nostr.clavefips.kv`),
+/// readable after first unlock, this device only, so Meshign can sign while
+/// the phone is locked (locked signing wakes it in the background). The API
+/// is the slice of `UserDefaults` the app uses, so call sites read the same.
+/// Values are property-list types.
 nonisolated final class SharedKV: @unchecked Sendable {
     static let service = "dev.nostr.clavefips.kv"
-
-    /// The access group to write into: `ClaveKeychainGroup` in Info.plist,
-    /// else the process's default group (Clave and its NSE: the shared one).
-    static let accessGroup: String? = Bundle.main.object(forInfoDictionaryKey: "ClaveKeychainGroup") as? String
 
     private let service: String
     private let lock = NSLock()
@@ -73,7 +62,6 @@ nonisolated final class SharedKV: @unchecked Sendable {
         var add = match
         add[kSecValueData as String] = raw
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        if let g = Self.accessGroup { add[kSecAttrAccessGroup as String] = g }
         SecItemAdd(add as CFDictionary, nil)
     }
 
@@ -94,7 +82,6 @@ nonisolated final class SharedKV: @unchecked Sendable {
             kSecAttrService as String: service,
             kSecAttrAccount as String: key,
         ]
-        if let g = Self.accessGroup { q[kSecAttrAccessGroup as String] = g }
         return q
     }
 
@@ -111,9 +98,7 @@ nonisolated final class SharedKV: @unchecked Sendable {
 /// Cross-process "something changed" signals. Darwin notifications carry no
 /// data and need no App Group: the data is in `SharedKV`.
 nonisolated enum SharedSignal {
-    /// The app queued a door reply (`FipsOutbox`): the tunnel delivers it.
-    static let outbox = "dev.nostr.clavefips.outbox"
-    /// The tunnel queued a request that needs a tap.
+    /// The door queued a request that needs a tap.
     static let pending = "dev.nostr.clavefips.pending"
 
     static func post(_ name: String) {
