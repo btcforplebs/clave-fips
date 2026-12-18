@@ -17,8 +17,13 @@ private let logger = Logger(subsystem: "dev.nostr.clave", category: "locked-sign
 /// it held meanwhile), and parks every slot again.
 @MainActor
 final class ParkWaker {
-    /// The node's registration Meshign holds now.
-    var registration: ParkWire.Registration?
+    /// The node's registration Meshign holds now. A different one is a new
+    /// node run (each register after a restart gets a new app port), whose
+    /// frame and stream ids start over: `onNewRun`.
+    var registration: ParkWire.Registration? {
+        didSet { if registration != oldValue, oldValue != nil { onNewRun?() } }
+    }
+    var onNewRun: (() -> Void)?
 
     let pool: WakePool
     let recovery: ParkRecovery
