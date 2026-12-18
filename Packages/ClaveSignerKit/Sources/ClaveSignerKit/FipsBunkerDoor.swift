@@ -90,6 +90,9 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         let reserve: Bool
         /// A reserve connection's first EVENT is being checked.
         var deciding = false
+        /// EVENTs that came while `deciding`: run once the first proves a
+        /// paired client, dropped with the connection if it doesn't.
+        var waiting: [[String: Any]] = []
         init(_ nw: NWConnection, reserve: Bool) { self.nw = nw; self.reserve = reserve }
     }
 
@@ -255,13 +258,21 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
         guard !id.isEmpty, !seenSet.contains(id) else {
             send(["OK", id, false, "duplicate: already taken"], to: c); return
         }
+        // A reserve connection is judged on its first EVENT: later ones
+        // wait for the decision, so nothing from a stranger reaches the
+        // signer through a reserved slot.
+        if c.deciding {
+            guard c.waiting.count < Self.maxInFlight else {
+                send(["OK", id, false, "rate-limited: too many requests in flight"], to: c); return
+            }
+            c.waiting.append(ev)
+            return
+        }
         guard c.inFlight < Self.maxInFlight else {
             send(["OK", id, false, "rate-limited: too many requests in flight"], to: c); return
         }
         c.inFlight += 1
-        // A reserve connection is judged on its first EVENT alone; later
-        // ones go on as usual (the connection closes if the first fails).
-        let decides = c.reserve && !c.paired && !c.deciding
+        let decides = c.reserve && !c.paired
         if decides { c.deciding = true }
         Task.detached(priority: .userInitiated) { [weak self] in
             // The signature first, before anything about this phone's
@@ -306,8 +317,11 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
                 // an account that isn't here is dropped after it.
                 self.send(["OK", id, true, ""], to: c)
                 if decides {
-                    if provesPaired { c.paired = true }
-                    else { self.closeIfUnproven(c, decides: true); return false }
+                    guard provesPaired else { self.closeIfUnproven(c, decides: true); return false }
+                    c.paired = true
+                    let later = c.waiting
+                    c.waiting = []
+                    self.queue.async { for e in later { self.take(e, from: c) } }
                 }
                 guard hosted, let account = target else { return false }
                 c.clients.insert(client)
@@ -315,7 +329,10 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
                 self.replayHeld(to: c)
                 // Same OK either way: over the cap the request is dropped.
                 guard Self.mayDispatch(running: self.dispatching, paired: pairedClient) else {
-                    logger.warning("[door] signer busy, dropping a request")
+                    // A new pairing's `connect` comes from a key not paired
+                    // yet, so a stranger flood can drop it here: the client
+                    // gets OK and no answer, and has to try again.
+                    logger.warning("[door] signer busy, dropping a request from \(pairedClient ? "a paired" : "an unpaired", privacy: .public) client (an unpaired one may be a new pairing's connect)")
                     return false
                 }
                 self.dispatching += 1
@@ -356,6 +373,7 @@ nonisolated final class FipsBunkerDoor: @unchecked Sendable {
     /// paired client gives its slot back.
     private func closeIfUnproven(_ c: Conn, decides: Bool) {
         guard decides, !c.paired else { return }
+        c.waiting = []
         logger.notice("[door] reserved slot: first request not from a paired client, closing")
         conns[ObjectIdentifier(c)] = nil
         c.nw.cancel()

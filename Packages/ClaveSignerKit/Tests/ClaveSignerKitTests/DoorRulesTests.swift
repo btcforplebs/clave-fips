@@ -231,4 +231,53 @@ final class DoorRulesTests: XCTestCase {
         XCTAssertLessThanOrEqual(lock.withLock { peak }, cap)
         XCTAssertLessThanOrEqual(FipsBunkerDoor.shared.peakDispatchingNow, cap)
     }
+
+    // MARK: #17 follow-up: a reserve slot runs nothing before the decision
+
+    /// Fills every normal slot with fresh connections, then sends 3 EVENTs
+    /// back to back on a reserve connection while its first is checked.
+    /// Returns how many reached the signer.
+    private func reserveRun(paired: Bool) async throws -> Int {
+        let lock = NSLock()
+        var ran = 0
+        FipsBunkerDoor.dispatch = { _, _ in lock.withLock { ran += 1 } }
+        FipsBunkerDoor.isHosted = { _ in true }
+        FipsBunkerDoor.isPaired = { _, _ in paired }
+        let real = FipsBunkerDoor.verify
+        // Slow check, so EVENTs 2 and 3 land while the first is decided.
+        FipsBunkerDoor.verify = { ev in Thread.sleep(forTimeInterval: 0.3); return real(ev) }
+        let port = try await FipsBunkerDoor.shared.start()
+        let url = URL(string: "ws://127.0.0.1:\(port)")!
+        var fillers: [URLSessionWebSocketTask] = []
+        defer { fillers.forEach { $0.cancel(with: .goingAway, reason: nil) } }
+        for i in 0..<FipsBunkerDoor.maxConnections {
+            let ws = URLSession.shared.webSocketTask(with: url)
+            ws.resume()
+            try await ws.send(.string(#"["REQ","f\#(i)"]"#))
+            _ = try await ws.receive()  // EOSE: the door holds it
+            fillers.append(ws)
+        }
+        let ws = URLSession.shared.webSocketTask(with: url)
+        ws.resume()
+        defer { ws.cancel(with: .goingAway, reason: nil) }
+        let account = String(repeating: "ee", count: 32)
+        let sk = Data((0..<32).map { _ in UInt8.random(in: 1...255) })
+        for i in 0..<3 {
+            let ev = try LightEvent.sign(privateKey: sk, kind: 24133, content: "r\(i)", tags: [["p", account]]).toDict()
+            let data = try JSONSerialization.data(withJSONObject: ["EVENT", ev])
+            try await ws.send(.string(String(decoding: data, as: UTF8.self)))
+        }
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        return lock.withLock { ran }
+    }
+
+    func testAStrangerOnAReserveSlotReachesTheSignerWithNothing() async throws {
+        let ran = try await reserveRun(paired: false)
+        XCTAssertEqual(ran, 0, "EVENTs that waited for the decision still ran")
+    }
+
+    func testAPairedClientOnAReserveSlotGetsAllItsRequests() async throws {
+        let ran = try await reserveRun(paired: true)
+        XCTAssertEqual(ran, 3, "EVENTs sent while the first was decided were lost")
+    }
 }
