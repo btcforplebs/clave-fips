@@ -17,11 +17,16 @@ final class ParkWireTests: XCTestCase {
         let renew = json(ParkWire.registerRequest(app: "meshign", token: "t1"))
         XCTAssertEqual(renew["token"] as? String, "t1", "a later register renews with the token")
         XCTAssertNil(json(ParkWire.registerRequest(app: "meshign", token: ""))["token"])
+        let both = json(ParkWire.registerRequest(app: "meshign", token: "t1", waitKey: "w1"))
+        XCTAssertEqual(both["wait_key"] as? String, "w1", "kept by a restarted node if its hash matches")
+        XCTAssertNil(json(ParkWire.registerRequest(app: "meshign", token: "t1", waitKey: ""))["wait_key"])
     }
 
     func testRegisterReplies() {
-        XCTAssertEqual(ParkWire.parseRegister(Data(#"{"op":"park.register","port":4910,"token":"t1"}"#.utf8)),
-                       .ok(.init(port: 4910, token: "t1")))
+        XCTAssertEqual(ParkWire.parseRegister(Data(#"{"op":"park.register","port":4910,"token":"t1","wait_key":"w1"}"#.utf8)),
+                       .ok(.init(port: 4910, token: "t1", waitKey: "w1")))
+        XCTAssertEqual(ParkWire.parseRegister(Data(#"{"op":"park.register","port":4910,"token":"t1"}"#.utf8)), .unsupported,
+                       "a node from before the split would want the control token in every wait URL")
         XCTAssertEqual(ParkWire.parseRegister(Data(#"{"error":"unknown_op"}"#.utf8)), .unsupported)
         XCTAssertEqual(ParkWire.parseRegister(Data(#"{"op":"park.register","error":"api_level"}"#.utf8)), .unsupported)
         XCTAssertEqual(ParkWire.parseRegister(Data(#"{"op":"park.register","error":"busy"}"#.utf8)), .refused("busy"))
@@ -59,8 +64,10 @@ final class ParkWireTests: XCTestCase {
         XCTAssertEqual(json(ParkWire.out(conn: "c1", msg: Data(#"["OK","a",true,""]"#.utf8))) as NSDictionary,
                        ["op": "out", "conn": "c1", "msg": #"["OK","a",true,""]"#])
         XCTAssertEqual(json(ParkWire.close(conn: "c1")) as NSDictionary, ["op": "close", "conn": "c1"])
-        XCTAssertEqual(ParkWire.waitURL(.init(port: 4910, token: "t"), slot: 3).absoluteString,
-                       "http://127.0.0.1:4910/park/wait?slot=3&token=t")
+        XCTAssertEqual(ParkWire.waitURL(.init(port: 4910, token: "t", waitKey: "w"), slot: 3).absoluteString,
+                       "http://127.0.0.1:4910/park/wait?slot=3&key=w")
+        XCTAssertFalse(ParkWire.waitURL(.init(port: 4910, token: "secret", waitKey: "w"), slot: 3).absoluteString.contains("secret"),
+                       "the control token never rides in a URL")
     }
 
     // A frame the node re-sends (no `done` within 5 s) reaches the door once.

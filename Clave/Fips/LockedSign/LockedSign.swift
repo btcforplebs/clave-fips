@@ -212,8 +212,9 @@ final class LockedSign {
     }
 
     private func register() async -> ParkWire.Registration? {
-        // Renew with the token we hold; after a node restart the node ignores it.
-        let req = ParkWire.registerRequest(app: Self.appName, token: (registration ?? Self.savedRegistration)?.token)
+        // Renew with the credentials we hold; a restarted node in standby takes them by hash.
+        let held = registration ?? Self.savedRegistration
+        let req = ParkWire.registerRequest(app: Self.appName, token: held?.token, waitKey: held?.waitKey)
         let reply = await Task.detached { FipsNodeBridge.ask(req, timeout: 1) }.value
         switch reply.flatMap(ParkWire.parseRegister) {
         case .ok(let r):
@@ -244,12 +245,13 @@ final class LockedSign {
             }
             let p = kv.integer(forKey: "lockedSign.port")
             guard p > 0, let t = kv.string(forKey: "lockedSign.token") else { return nil }
-            return ParkWire.Registration(port: UInt16(p), token: t)
+            return ParkWire.Registration(port: UInt16(p), token: t, waitKey: kv.string(forKey: "lockedSign.waitKey") ?? "")
         }
         set {
             let kv = SharedConstants.sharedDefaults
             kv.set(newValue.map { Int($0.port) }, forKey: "lockedSign.port")
             kv.set(newValue?.token, forKey: "lockedSign.token")
+            kv.set(newValue?.waitKey, forKey: "lockedSign.waitKey")
         }
     }
 

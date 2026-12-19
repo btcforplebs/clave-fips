@@ -15,8 +15,17 @@ nonisolated enum ParkWire {
     struct Registration: Equatable {
         /// Loopback TCP port for the live line and the parked HTTP waits.
         let port: UInt16
-        /// Proves to the node that a wait or a live line is Meshign's.
+        /// The control token: proves the live line, a renew and an
+        /// unregister are Meshign's. Never in a URL (Tron, credential split).
         let token: String
+        /// Goes in the parked waits' URL and only receives wait answers: an
+        /// app squatting the port while the node is down could catch it, and
+        /// with it pull frames but never mark one done.
+        let waitKey: String
+
+        init(port: UInt16, token: String, waitKey: String = "") {
+            self.port = port; self.token = token; self.waitKey = waitKey
+        }
     }
 
     enum RegisterReply: Equatable {
@@ -39,9 +48,12 @@ nonisolated enum ParkWire {
     /// `token`: the one this node gave Meshign before. The node hands its
     /// token out only to the first register of a run; a later one must
     /// carry it (a renew) or is refused, so no other app can ask for it.
-    static func registerRequest(app: String, port: UInt16 = signerPort, token: String? = nil) -> Data {
+    /// `waitKey`: the one held, so after a node restart the node keeps it and
+    /// the waits already parked with it go on working.
+    static func registerRequest(app: String, port: UInt16 = signerPort, token: String? = nil, waitKey: String? = nil) -> Data {
         var o: [String: Any] = ["v": 2, "op": "park.register", "api": 1, "app": app, "port": Int(port)]
         if let token, !token.isEmpty { o["token"] = token }
+        if let waitKey, !waitKey.isEmpty { o["wait_key"] = waitKey }
         return line(o)
     }
 
@@ -53,7 +65,10 @@ nonisolated enum ParkWire {
         }
         guard let p = o["port"] as? Int, (1...65535).contains(p),
               let t = o["token"] as? String, !t.isEmpty else { return nil }
-        return .ok(Registration(port: UInt16(p), token: t))
+        // A node from before the credential split would have the control
+        // token ride in every wait URL: not used.
+        guard let w = o["wait_key"] as? String, !w.isEmpty else { return .unsupported }
+        return .ok(Registration(port: UInt16(p), token: t, waitKey: w))
     }
 
     /// Frames in a parked wait's body or on the live line. Blank lines and the
@@ -85,7 +100,7 @@ nonisolated enum ParkWire {
     static func close(conn: String) -> Data { line(["op": "close", "conn": conn]) }
 
     static func waitURL(_ r: Registration, slot: Int) -> URL {
-        URL(string: "http://127.0.0.1:\(r.port)/park/wait?slot=\(slot)&token=\(r.token)")!
+        URL(string: "http://127.0.0.1:\(r.port)/park/wait?slot=\(slot)&key=\(r.waitKey)")!
     }
 
     private static func line(_ o: [String: Any]) -> Data {

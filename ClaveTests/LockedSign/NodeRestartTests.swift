@@ -42,7 +42,7 @@ final class NodeRestartTests: XCTestCase {
         func register() -> ParkWire.Registration? {
             lock.withLock {
                 registers += 1
-                return down ? nil : ParkWire.Registration(port: port, token: token)
+                return down ? nil : ParkWire.Registration(port: port, token: token, waitKey: "w" + token)
             }
         }
 
@@ -89,9 +89,10 @@ final class NodeRestartTests: XCTestCase {
                 }
                 let head = String(decoding: buf[..<end.lowerBound], as: UTF8.self)
                 let t = URLComponents(string: String(head.split(separator: " ").dropFirst().first ?? ""))?
-                    .queryItems?.first { $0.name == "token" }?.value ?? ""
+                    .queryItems?.first { $0.name == "key" }?.value ?? ""
                 let ok = self.lock.withLock { () -> Bool in
-                    guard t == self.token else { return false }
+                    guard t == "w" + self.token else { return false }
+                    let t = self.token
                     self.held.append((c, t))
                     return true
                 }

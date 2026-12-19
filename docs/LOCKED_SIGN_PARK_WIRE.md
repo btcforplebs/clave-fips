@@ -11,8 +11,8 @@ NIP-01 text, whose NIP-46 requests are NIP-44 ciphertext.
 
 ## Register (bridge, UDP 127.0.0.1:4240, v2 JSON)
 
-    -> {"v":2,"op":"park.register","api":1,"app":"meshign","port":4846[,"token":"<secret>"]}
-    <- {"op":"park.register","port":<tcp>,"token":"<secret>"}
+    -> {"v":2,"op":"park.register","api":1,"app":"meshign","port":4846[,"token":"<secret>"][,"wait_key":"<key>"]}
+    <- {"op":"park.register","port":<tcp>,"token":"<secret>","wait_key":"<key>"}
     <- {"error":"unknown_op"} | {"error":"api_level"}   (older node: unsupported)
     <- {"op":"park.register","error":"<why>"}            (refused)
 
@@ -27,7 +27,15 @@ connecting them to a socket.
 
 ## Parked waits (HTTP on 127.0.0.1:<tcp>)
 
-    GET /park/wait?slot=<0..19>&token=<secret>
+    GET /park/wait?slot=<0..19>&key=<wait key>
+
+Two credentials (Tron, credential split): `token` is the control token and
+never goes in a URL (register, unregister, the live line's first line); only
+it opens the live line, so only it sends `done`, `out` or `close`. The wait
+key goes in the wait URL and only receives wait answers: an app squatting the
+port while the node is down could catch it and pull frames, never mark one
+done. A register reply without `wait_key` (a node from before the split) is
+treated as unsupported.
 
 Meshign keeps up to 20, one per background URLSession. The node holds each
 open (it may send spaces as trickle) and answers ONE wait with its whole
