@@ -255,6 +255,10 @@ struct ActivityDetailView: View {
         let now = Date()
         let calendar = Calendar.current
 
+        // Same second or a few ms ahead (another process's clock): "now",
+        // never "in 0 seconds" (issue 33).
+        if now.timeIntervalSince(date) < 5 { return "Just now" }
+
         // Within the last hour: relative ("5 minutes ago")
         if let secondsAgo = calendar.dateComponents([.second], from: date, to: now).second,
            secondsAgo >= 0, secondsAgo < 3600 {

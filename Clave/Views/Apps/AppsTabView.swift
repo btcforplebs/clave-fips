@@ -47,6 +47,7 @@ struct AppsTabView: View {
             .onChange(of: appState.currentAccount?.pubkeyHex) { _, _ in refresh() }
             .onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
             .onReceive(NotificationCenter.default.publisher(for: .signingCompleted)) { _ in refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: .signerStorageChanged)) { _ in refresh() }
             .navigationDestination(for: AppsNavTarget.self) { target in
                 switch target {
                 case .app(let pubkey):

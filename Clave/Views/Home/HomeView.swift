@@ -107,6 +107,9 @@ struct HomeView: View {
             .onReceive(NotificationCenter.default.publisher(for: .signingCompleted)) { _ in
                 refreshData()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .signerStorageChanged)) { _ in
+                refreshData()
+            }
             .navigationDestination(for: AccountNavTarget.self) { target in
                 switch target {
                 case .detail(let pubkey):
@@ -427,9 +430,6 @@ struct HomeView: View {
     }
 
     private func relativeTime(_ timestamp: Double) -> String {
-        let date = Date(timeIntervalSince1970: timestamp)
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        return formatter.localizedString(for: date, relativeTo: Date())
+        RelativeTime.label(timestamp)
     }
 }

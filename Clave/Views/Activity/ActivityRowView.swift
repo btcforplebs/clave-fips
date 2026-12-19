@@ -76,10 +76,7 @@ struct ActivityRowView: View {
     }
 
     private var relativeTime: String {
-        let date = Date(timeIntervalSince1970: entry.timestamp)
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        return formatter.localizedString(for: date, relativeTo: Date())
+        RelativeTime.label(entry.timestamp)
     }
 
     private func truncatedPubkey(_ hex: String) -> String {

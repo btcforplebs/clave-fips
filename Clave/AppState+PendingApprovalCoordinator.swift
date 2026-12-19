@@ -91,6 +91,7 @@ extension AppState {
         guard !stale.isEmpty else { return }
         for request in stale {
             SharedStorage.removePendingRequest(id: request.id)
+            SharedStorage.removePendingActivity(requestId: request.id)
             PendingApprovalBanner.clear(requestId: request.id)
             let entry = ActivityEntry(
                 id: UUID().uuidString,
@@ -280,6 +281,17 @@ extension AppState {
 
     static func performDeny(_ request: PendingRequest) {
         performRemovePending(request)
+        // The pending entry is gone, so record the outcome in its place.
+        SharedStorage.logActivity(ActivityEntry(
+            id: UUID().uuidString,
+            method: request.method,
+            eventKind: request.eventKind,
+            clientPubkey: request.clientPubkey,
+            timestamp: Date().timeIntervalSince1970,
+            status: "blocked",
+            errorMessage: "You denied this request",
+            signerPubkeyHex: request.signerPubkeyHex
+        ))
     }
 
     /// Resolve the denied request's signer key and dispatch the NIP-46
@@ -316,6 +328,7 @@ extension AppState {
 
     private static func performRemovePending(_ request: PendingRequest) {
         SharedStorage.removePendingRequest(id: request.id)
+        SharedStorage.removePendingActivity(requestId: request.id)
         PendingApprovalBanner.clear(requestId: request.id)
     }
 }

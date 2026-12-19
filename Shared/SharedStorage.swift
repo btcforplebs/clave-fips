@@ -19,6 +19,25 @@ enum SharedStorage {
         logger.notice("[Storage] logActivity: \(entry.method, privacy: .public) status=\(entry.status, privacy: .public) count \(before)→\(log.count)")
     }
 
+    /// The activity entry id for a request waiting on approval.
+    static func pendingActivityId(for requestId: String) -> String {
+        "pending-\(requestId)"
+    }
+
+    /// Drop the "pending" entry of a request that was approved, denied or
+    /// expired. Its outcome is logged on its own, so keeping both showed one
+    /// request twice (issue 33).
+    static func removePendingActivity(requestId: String) {
+        locked {
+            var log = getActivityLog()
+            let id = pendingActivityId(for: requestId)
+            let before = log.count
+            log.removeAll { $0.id == id && $0.status == "pending" }
+            guard log.count != before else { return }
+            save(log, forKey: SharedConstants.activityLogKey)
+        }
+    }
+
     static func getActivityLog() -> [ActivityEntry] {
         let log: [ActivityEntry] = load(forKey: SharedConstants.activityLogKey) ?? []
         logger.notice("[Storage] getActivityLog: \(log.count) entries")
@@ -955,10 +974,20 @@ enum SharedStorage {
 
     // MARK: - Helpers
 
+    /// Keys whose writes change what Home, Apps and Activity show.
+    private static let signerDataKeys: Set<String> = [
+        SharedConstants.activityLogKey,
+        SharedConstants.connectedClientsKey,
+        SharedConstants.clientPermissionsKey,
+    ]
+
     private static func save<T: Encodable>(_ value: T, forKey key: String) {
         do {
             let data = try JSONEncoder().encode(value)
             defaults.set(data, forKey: key)
+            if signerDataKeys.contains(key) {
+                Task { @MainActor in SignerStorageChange.note() }
+            }
             logger.notice("[Storage] save OK: \(key, privacy: .public) (\(data.count) bytes)")
         } catch {
             logger.error("[Storage] save FAILED: \(key, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
@@ -984,4 +1013,30 @@ enum SharedStorage {
 // Currently only posted in-process (see SharedStorage.postPendingRequestsUpdated).
 extension Notification.Name {
     static let pendingRequestsUpdated = Notification.Name("pendingRequestsUpdated")
+}
+
+extension Notification.Name {
+    /// Posted (on main, at most every 0.2 s) after this process writes the
+    /// activity log or the paired apps. Issue 33: the door and other paths
+    /// write without posting `.signingCompleted`, so Home's counters lagged
+    /// the Apps list.
+    static let signerStorageChanged = Notification.Name("signerStorageChanged")
+}
+
+/// Coalesces storage writes into one `.signerStorageChanged` post: a single
+/// request writes the log and touches its app row back to back.
+@MainActor
+enum SignerStorageChange {
+    private static var scheduled = false
+
+    static func note() {
+        guard !scheduled else { return }
+        scheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            MainActor.assumeIsolated {
+                scheduled = false
+                NotificationCenter.default.post(name: .signerStorageChanged, object: nil)
+            }
+        }
+    }
 }

@@ -635,11 +635,6 @@ struct ClientDetailView: View {
     }
 
     private func relativeTime(_ timestamp: Double) -> String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        return formatter.localizedString(
-            for: Date(timeIntervalSince1970: timestamp),
-            relativeTo: Date()
-        )
+        RelativeTime.label(timestamp)
     }
 }
