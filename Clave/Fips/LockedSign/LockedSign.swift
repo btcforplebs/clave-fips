@@ -228,18 +228,28 @@ final class LockedSign {
         return nil
     }
 
-    /// The last registration, for a relaunch straight into a wake.
-    private static var savedRegistration: ParkWire.Registration? {
+    /// The last registration, for a relaunch straight into a wake. In
+    /// Meshign's Keychain group (`SharedKV`), not UserDefaults: the FIPS Node
+    /// keeps serving the app that registered last, even after it is turned
+    /// off and on, and takes its held requests only with this token, so it
+    /// must outlive a reinstall. The test wipe deletes it with the rest.
+    static var savedRegistration: ParkWire.Registration? {
         get {
-            let d = UserDefaults.standard
-            let p = d.integer(forKey: "lockedSign.port")
-            guard p > 0, let t = d.string(forKey: "lockedSign.token") else { return nil }
+            let kv = SharedConstants.sharedDefaults, d = UserDefaults.standard
+            if kv.integer(forKey: "lockedSign.port") == 0, d.integer(forKey: "lockedSign.port") > 0 {
+                // Saved by an older build: move it.
+                kv.set(d.integer(forKey: "lockedSign.port"), forKey: "lockedSign.port")
+                kv.set(d.string(forKey: "lockedSign.token"), forKey: "lockedSign.token")
+                d.removeObject(forKey: "lockedSign.port"); d.removeObject(forKey: "lockedSign.token")
+            }
+            let p = kv.integer(forKey: "lockedSign.port")
+            guard p > 0, let t = kv.string(forKey: "lockedSign.token") else { return nil }
             return ParkWire.Registration(port: UInt16(p), token: t)
         }
         set {
-            let d = UserDefaults.standard
-            d.set(newValue.map { Int($0.port) }, forKey: "lockedSign.port")
-            d.set(newValue?.token, forKey: "lockedSign.token")
+            let kv = SharedConstants.sharedDefaults
+            kv.set(newValue.map { Int($0.port) }, forKey: "lockedSign.port")
+            kv.set(newValue?.token, forKey: "lockedSign.token")
         }
     }
 
