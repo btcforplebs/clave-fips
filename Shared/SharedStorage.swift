@@ -126,12 +126,82 @@ enum SharedStorage {
         load(forKey: SharedConstants.connectedClientsKey) ?? []
     }
 
+    // MARK: - Re-pair offers (issue 33)
+
+    /// A new client key paired with the same app name and url as an older
+    /// row on the account. The user decides whether it is the same app.
+    struct RepairOffer: Codable, Equatable, Identifiable {
+        let signer: String
+        let newClient: String
+        let oldClient: String
+        let createdAt: Double
+        var id: String { "\(signer):\(newClient)" }
+    }
+
+    private static let repairOffersKey = "repairOffers"
+
+    static func addRepairOffer(_ offer: RepairOffer) {
+        locked {
+            var all: [RepairOffer] = load(forKey: repairOffersKey) ?? []
+            all.removeAll { $0.signer == offer.signer && ($0.newClient == offer.newClient || $0.oldClient == offer.oldClient) }
+            all.append(offer)
+            save(all, forKey: repairOffersKey)
+        }
+    }
+
+    /// Open offers for this account whose two rows both still exist.
+    static func repairOffers(for signer: String) -> [RepairOffer] {
+        let all: [RepairOffer] = load(forKey: repairOffersKey) ?? []
+        return all.filter {
+            $0.signer == signer
+                && getClientPermissions(signer: signer, client: $0.newClient) != nil
+                && getClientPermissions(signer: signer, client: $0.oldClient) != nil
+        }
+    }
+
+    static func dismissRepairOffer(_ offer: RepairOffer) {
+        locked {
+            var all: [RepairOffer] = load(forKey: repairOffersKey) ?? []
+            all.removeAll { $0.id == offer.id }
+            save(all, forKey: repairOffersKey)
+        }
+    }
+
+    /// The user said the new key is the same app: give it the old row's
+    /// trust, grants and name, then remove the old row. False when either
+    /// row is gone (unpaired meanwhile); the offer is dropped either way.
+    @discardableResult
+    static func acceptRepairOffer(_ offer: RepairOffer) -> Bool {
+        locked {
+            dismissRepairOffer(offer)
+            guard let old = getClientPermissions(signer: offer.signer, client: offer.oldClient),
+                  var new = getClientPermissions(signer: offer.signer, client: offer.newClient) else { return false }
+            new.trustLevel = old.trustLevel
+            new.kindOverrides = old.kindOverrides
+            new.methodPermissions = old.methodPermissions
+            new.v3KindScopePermissions = old.v3KindScopePermissions
+            new.name = old.name ?? new.name
+            if new.imageURL == nil { new.imageURL = old.imageURL }
+            saveClientPermissions(new)
+            removeClientPermissions(signer: offer.signer, client: offer.oldClient)
+            logger.notice("[Storage] re-pair confirmed: \(offer.oldClient.prefix(8), privacy: .public) -> \(offer.newClient.prefix(8), privacy: .public) trust=\(old.trustLevel.rawValue, privacy: .public)")
+            return true
+        }
+    }
+
     // MARK: - Pending Requests
 
     static func queuePendingRequest(_ request: PendingRequest) {
         var pending = getPendingRequests()
         pending.append(request)
-        if pending.count > 20 { pending = Array(pending.suffix(20)) }
+        if pending.count > 20 {
+            // Evicted requests can't be answered any more: drop their
+            // "pending" activity entries too, or they read pending forever.
+            for dropped in pending.prefix(pending.count - 20) {
+                removePendingActivity(requestId: dropped.id)
+            }
+            pending = Array(pending.suffix(20))
+        }
         save(pending, forKey: SharedConstants.pendingRequestsKey)
         postPendingRequestsUpdated()
     }
@@ -979,6 +1049,7 @@ enum SharedStorage {
         SharedConstants.activityLogKey,
         SharedConstants.connectedClientsKey,
         SharedConstants.clientPermissionsKey,
+        repairOffersKey,
     ]
 
     private static func save<T: Encodable>(_ value: T, forKey key: String) {

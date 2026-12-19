@@ -969,39 +969,37 @@ enum LightSigner {
                 return isExisting ? .reconnected : .rejected(check)
             }
             if !isExisting {
-                let cleanName = cleanClientName(metadata.name)
-                // Issue 33: the same app re-pairing with a new client key
-                // (Nostr Vault makes one per sign-in) replaces its old row
-                // on this account and keeps the user's trust choices,
-                // instead of adding a second row at the default trust.
-                let previous = repairedPredecessor(signer: signerPubkey, client: senderPubkey,
-                                                   name: cleanName, url: metadata.url)
                 // Per-account cap, counted inside the lock (Sprint 5a: the
                 // ConnectedClient row is written here too, so the next connect
-                // sees this one). A replacement doesn't add a row.
-                if previous == nil,
-                   SharedStorage.getConnectedClients(for: signerPubkey).count >= Account.maxClientsPerAccount {
+                // sees this one).
+                if SharedStorage.getConnectedClients(for: signerPubkey).count >= Account.maxClientsPerAccount {
                     return .capReached
                 }
-                if let previous {
-                    SharedStorage.removeClientPermissions(signer: signerPubkey, client: previous.pubkey)
-                    logger.notice("[LightSigner] re-pair replaced \(previous.pubkey.prefix(8), privacy: .public) with \(senderPubkey.prefix(8), privacy: .public), trust=\(previous.trustLevel.rawValue, privacy: .public)")
-                }
+                let cleanName = cleanClientName(metadata.name)
                 let ts = now.timeIntervalSince1970
                 SharedStorage.saveClientPermissions(ClientPermissions(
                     pubkey: senderPubkey,
-                    trustLevel: previous?.trustLevel ?? ClientPermissions.secretPairingTrust,
-                    kindOverrides: previous?.kindOverrides ?? [:],
-                    methodPermissions: previous?.methodPermissions ?? ClientPermissions.secretPairingMethodPermissions,
-                    name: previous?.name ?? cleanName,
+                    trustLevel: ClientPermissions.secretPairingTrust,
+                    kindOverrides: [:],
+                    methodPermissions: ClientPermissions.secretPairingMethodPermissions,
+                    name: cleanName,
                     url: metadata.url,
-                    imageURL: metadata.imageURL ?? previous?.imageURL,
+                    imageURL: metadata.imageURL,
                     connectedAt: ts,
                     lastSeen: ts,
                     requestCount: 0,
-                    signerPubkeyHex: signerPubkey,
-                    v3KindScopePermissions: previous?.v3KindScopePermissions ?? [:]
+                    signerPubkeyHex: signerPubkey
                 ))
+                // Issue 33: an app with the same name and url is already
+                // paired (Nostr Vault makes a new key per sign-in). The name
+                // is the app's own claim, so nothing is carried over here:
+                // Meshign asks the user, and only their tap moves the old
+                // row's trust to this key and removes the old row.
+                if let previous = repairedPredecessor(signer: signerPubkey, client: senderPubkey,
+                                                      name: cleanName, url: metadata.url) {
+                    SharedStorage.addRepairOffer(.init(signer: signerPubkey, newClient: senderPubkey,
+                                                       oldClient: previous.pubkey, createdAt: ts))
+                }
                 SharedStorage.setClientRelayUrls(
                     pubkey: senderPubkey,
                     relayUrls: [],
@@ -1015,12 +1013,11 @@ enum LightSigner {
         return gate ?? .busy
     }
 
-    /// The row a secret-accepted `connect` from a new client key replaces:
-    /// the most recent row on this account whose app sent the same name
-    /// (after `cleanClientName`) and the same url. Nil when the connect sent
-    /// no name, so nameless apps always get a fresh row. Matching by name is
-    /// safe enough here because the caller already proved the account's
-    /// live sign-in secret, which only the user hands out.
+    /// The row a secret-accepted `connect` from a new client key may be
+    /// replacing: the most recent row on this account whose app sent the
+    /// same name (after `cleanClientName`) and the same url. Nil when the
+    /// connect sent no name. Both values are public, so a match is only a
+    /// reason to ask the user (`RepairOffer`), never to grant trust.
     static func repairedPredecessor(signer signerPubkey: String, client senderPubkey: String,
                                     name: String?, url: String?) -> ClientPermissions? {
         guard let name else { return nil }

@@ -15,6 +15,7 @@ struct AppsTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var apps: [AppsModel.ConnectedApp] = []
+    @State private var repairOffers: [SharedStorage.RepairOffer] = []
     @State private var path = NavigationPath()
     @State private var node = FipsSignerNode.shared
     @State private var didRunStillHook = false
@@ -26,6 +27,10 @@ struct AppsTabView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         NightTopline().padding(.top, 8)
                         MetalTitle("Apps").padding(.top, 14)
+                        ForEach(repairOffers) { offer in
+                            RepairOfferCard(offer: offer) { refresh() }
+                                .padding(.top, 18)
+                        }
                         connectedSection.padding(.top, 22)
                         exploreSection
                             .padding(.top, 34)
@@ -220,12 +225,14 @@ struct AppsTabView: View {
 
     private func refresh() {
         apps = AppsModel.connectedApps(SharedStorage.getClientPermissions(), signer: appState.signerPubkeyHex)
+        repairOffers = SharedStorage.repairOffers(for: appState.signerPubkeyHex)
     }
 
     // MARK: - Simulator stills (DEBUG)
 
     /// `MESHIGN_STILL=apps|apps-perms|apps-explore`. With `MESHIGN_SEED_APPS=1`
-    /// three sample apps are saved for the current key first (simulator only:
+    /// three sample apps are saved for the current key first (`MESHIGN_SEED_REPAIR=1`
+    /// adds a re-pair offer; simulator only:
     /// erase the sim before running tests).
     private func runStillHook(_ proxy: ScrollViewProxy) {
         #if DEBUG
@@ -268,6 +275,16 @@ struct AppsTabView: View {
                 methodPermissions: ClientPermissions.defaultMethodPermissions,
                 name: name, connectedAt: now - ago - 86400, lastSeen: now - ago,
                 requestCount: count, signerPubkeyHex: signer))
+        }
+        // `MESHIGN_SEED_REPAIR=1`: Nostr Vault signs in again with a new key.
+        if ProcessInfo.processInfo.environment["MESHIGN_SEED_REPAIR"] == "1" {
+            let newKey = String(repeating: "7e", count: 32)
+            SharedStorage.saveClientPermissions(ClientPermissions(
+                pubkey: newKey, trustLevel: ClientPermissions.secretPairingTrust, kindOverrides: [:],
+                methodPermissions: [], name: "Nostr Vault", connectedAt: now, lastSeen: now,
+                requestCount: 0, signerPubkeyHex: signer))
+            SharedStorage.addRepairOffer(.init(signer: signer, newClient: newKey,
+                                               oldClient: samples[0].0, createdAt: now))
         }
     }
     #endif

@@ -26,7 +26,8 @@ final class Issue33RepairTests: XCTestCase {
         SharedStorage._removeLockForTesting()
         for k in [SharedConstants.connectedClientsKey, SharedConstants.clientPermissionsKey,
                   SharedConstants.bunkerSecretsKey, SharedConstants.activityLogKey,
-                  "bunkerSecretsIssuedAt", "fipsPreBinds"] {
+                  SharedConstants.pendingRequestsKey,
+                  "bunkerSecretsIssuedAt", "fipsPreBinds", "repairOffers"] {
             SharedConstants.sharedDefaults.removeObject(forKey: k)
         }
     }
@@ -48,7 +49,9 @@ final class Issue33RepairTests: XCTestCase {
         XCTAssertEqual(SharedStorage.getClientPermissions(signer: signer, client: client)?.trustLevel, .full)
     }
 
-    func testRepairSameAppNewClientKeyReplacesRowAndKeepsTrust() {
+    /// Tron's review: the name and url are public, so a new key claiming
+    /// them gets nothing from the old row until the user confirms.
+    private func pairOldAtFullThenNew() -> (old: String, new: String) {
         let old = String(repeating: "a1", count: 32)
         let new = String(repeating: "b2", count: 32)
         XCTAssertEqual(pair(old, vault), .paired(isNew: true))
@@ -57,8 +60,26 @@ final class Issue33RepairTests: XCTestCase {
         perms.kindOverrides = [7: true]
         perms.methodPermissions = ClientPermissions.defaultMethodPermissions
         SharedStorage.saveClientPermissions(perms)
-
         XCTAssertEqual(pair(new, vault), .paired(isNew: true))
+        return (old, new)
+    }
+
+    func testSameNameNewKeyStartsLowAndOnlyOffers() {
+        let (old, new) = pairOldAtFullThenNew()
+        let newPerms = SharedStorage.getClientPermissions(signer: signer, client: new)
+        XCTAssertEqual(newPerms?.trustLevel, .low, "a spoofed name must not inherit Full")
+        XCTAssertEqual(newPerms?.kindOverrides, [:])
+        XCTAssertEqual(newPerms?.methodPermissions, [])
+        XCTAssertEqual(SharedStorage.getClientPermissions(signer: signer, client: old)?.trustLevel, .full,
+                       "the old row is untouched until the user decides")
+        XCTAssertEqual(SharedStorage.repairOffers(for: signer).map(\.oldClient), [old])
+        XCTAssertEqual(SharedStorage.repairOffers(for: signer).map(\.newClient), [new])
+    }
+
+    func testConfirmedRepairCarriesTrustAndRemovesOldRow() {
+        let (old, new) = pairOldAtFullThenNew()
+        let offer = SharedStorage.repairOffers(for: signer)[0]
+        XCTAssertTrue(SharedStorage.acceptRepairOffer(offer))
 
         let rows = SharedStorage.getClientPermissions(forSigner: signer)
         XCTAssertEqual(rows.map(\.pubkey), [new], "one Nostr Vault row, under the new key")
@@ -66,6 +87,39 @@ final class Issue33RepairTests: XCTestCase {
         XCTAssertEqual(rows.first?.kindOverrides, [7: true])
         XCTAssertEqual(rows.first?.methodPermissions, ClientPermissions.defaultMethodPermissions)
         XCTAssertEqual(SharedStorage.getConnectedClients(for: signer).map(\.pubkey), [new])
+        XCTAssertNil(SharedStorage.getClientPermissions(signer: signer, client: old))
+        XCTAssertTrue(SharedStorage.repairOffers(for: signer).isEmpty)
+    }
+
+    func testKeepBothLeavesBothRowsAsTheyWere() {
+        let (old, new) = pairOldAtFullThenNew()
+        SharedStorage.dismissRepairOffer(SharedStorage.repairOffers(for: signer)[0])
+        XCTAssertTrue(SharedStorage.repairOffers(for: signer).isEmpty)
+        XCTAssertEqual(SharedStorage.getClientPermissions(signer: signer, client: old)?.trustLevel, .full)
+        XCTAssertEqual(SharedStorage.getClientPermissions(signer: signer, client: new)?.trustLevel, .low)
+    }
+
+    func testOfferGoesAwayWhenARowIsUnpaired() {
+        let (old, _) = pairOldAtFullThenNew()
+        let offer = SharedStorage.repairOffers(for: signer)[0]
+        SharedStorage.removeClientPermissions(signer: signer, client: old)
+        XCTAssertTrue(SharedStorage.repairOffers(for: signer).isEmpty)
+        XCTAssertFalse(SharedStorage.acceptRepairOffer(offer))
+    }
+
+    func testEvictedPendingRequestDropsItsActivityEntry() {
+        for i in 0..<21 {
+            let id = "q\(i)"
+            SharedStorage.logActivity(ActivityEntry(id: SharedStorage.pendingActivityId(for: id), method: "sign_event",
+                                                    eventKind: 1, clientPubkey: "c", timestamp: Double(i),
+                                                    status: "pending", errorMessage: nil, signerPubkeyHex: signer))
+            SharedStorage.queuePendingRequest(PendingRequest(id: id, requestEventJSON: "{}", method: "sign_event",
+                                                             eventKind: 1, clientPubkey: "c", timestamp: Double(i), responseRelayUrl: nil,
+                                                             signerPubkeyHex: signer))
+        }
+        let ids = Set(SharedStorage.getActivityLog().map(\.id))
+        XCTAssertFalse(ids.contains(SharedStorage.pendingActivityId(for: "q0")))
+        XCTAssertTrue(ids.contains(SharedStorage.pendingActivityId(for: "q1")))
     }
 
     func testDifferentOrNamelessAppStillGetsItsOwnRowAtLow() {

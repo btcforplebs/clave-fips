@@ -4,6 +4,7 @@ struct HomeView: View {
     @Environment(AppState.self) private var appState
     @State private var clients: [ClientPermissions] = []
     @State private var activityLog: [ActivityEntry] = []
+    @State private var repairOffers: [SharedStorage.RepairOffer] = []
     @State private var clientToUnpair: ClientPermissions?
     @State private var showAddAccountSheet = false
     @State private var showAccountCapAlert = false
@@ -43,6 +44,10 @@ struct HomeView: View {
                         .padding(.top, 22)
                     FipsStatusRow(status: FipsHomeStatus(node.state))
                         .padding(.top, 18)
+                    ForEach(repairOffers) { offer in
+                        RepairOfferCard(offer: offer) { refreshData() }
+                            .padding(.top, 18)
+                    }
                     NightStats(items: [
                         .init(value: "\(clients.count)", label: clients.count == 1 ? "app paired" : "apps paired"),
                         .init(value: "\(signedTodayCount)", label: "signed today"),
@@ -406,6 +411,7 @@ struct HomeView: View {
         // sees only the current account's activity.
         clients = SharedStorage.getClientPermissions(forSigner: appState.signerPubkeyHex)
         activityLog = SharedStorage.getActivityLog(for: appState.signerPubkeyHex)
+        repairOffers = SharedStorage.repairOffers(for: appState.signerPubkeyHex)
         #if DEBUG
         // Design stills: sample activity, in memory only (never stored).
         if ProcessInfo.processInfo.environment["MESHIGN_STILL"] == "home-demo" {
