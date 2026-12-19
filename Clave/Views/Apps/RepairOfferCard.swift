@@ -18,13 +18,16 @@ struct RepairOfferCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Is this the same \(name)?", systemImage: "arrow.triangle.2.circlepath")
+            Text("New sign-in …\(String(offer.newClient.suffix(6)))")
+                .font(.system(size: 13, design: .monospaced))
+                .foregroundStyle(NV.faint)
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(NV.silver)
             Text("A new sign-in calling itself \(name) just paired. It asks every time for now. If it's your \(name) signing in again, it can take over the old connection's trust (\(AppsModel.trustSummary(old?.trustLevel ?? .low).lowercased())) and the old connection is removed.")
                 .font(.subheadline)
                 .foregroundStyle(NV.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Only say yes if you just signed in to \(name) yourself.")
+            Text("Only say yes if you just signed in to \(name) yourself, on this same device. On another device? Tap Keep both.")
                 .font(.footnote)
                 .foregroundStyle(NV.amber)
                 .fixedSize(horizontal: false, vertical: true)

@@ -99,6 +99,14 @@ final class Issue33RepairTests: XCTestCase {
         XCTAssertEqual(SharedStorage.getClientPermissions(signer: signer, client: new)?.trustLevel, .low)
     }
 
+    func testTwoSameNameSignInsEachGetTheirOwnOffer() {
+        _ = pairOldAtFullThenNew()
+        let third = String(repeating: "c3", count: 32)
+        XCTAssertEqual(pair(third, vault), .paired(isNew: true))
+        let offers = SharedStorage.repairOffers(for: signer)
+        XCTAssertEqual(Set(offers.map(\.newClient)).count, 2, "one card per new key")
+    }
+
     func testOfferGoesAwayWhenARowIsUnpaired() {
         let (old, _) = pairOldAtFullThenNew()
         let offer = SharedStorage.repairOffers(for: signer)[0]

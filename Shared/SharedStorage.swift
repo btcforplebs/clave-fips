@@ -143,7 +143,7 @@ enum SharedStorage {
     static func addRepairOffer(_ offer: RepairOffer) {
         locked {
             var all: [RepairOffer] = load(forKey: repairOffersKey) ?? []
-            all.removeAll { $0.signer == offer.signer && ($0.newClient == offer.newClient || $0.oldClient == offer.oldClient) }
+            all.removeAll { $0.signer == offer.signer && $0.newClient == offer.newClient }
             all.append(offer)
             save(all, forKey: repairOffersKey)
         }
