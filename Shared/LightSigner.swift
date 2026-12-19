@@ -975,13 +975,14 @@ enum LightSigner {
                 if SharedStorage.getConnectedClients(for: signerPubkey).count >= Account.maxClientsPerAccount {
                     return .capReached
                 }
+                let cleanName = cleanClientName(metadata.name)
                 let ts = now.timeIntervalSince1970
                 SharedStorage.saveClientPermissions(ClientPermissions(
                     pubkey: senderPubkey,
                     trustLevel: ClientPermissions.secretPairingTrust,
                     kindOverrides: [:],
                     methodPermissions: ClientPermissions.secretPairingMethodPermissions,
-                    name: cleanClientName(metadata.name),
+                    name: cleanName,
                     url: metadata.url,
                     imageURL: metadata.imageURL,
                     connectedAt: ts,
@@ -989,6 +990,16 @@ enum LightSigner {
                     requestCount: 0,
                     signerPubkeyHex: signerPubkey
                 ))
+                // Issue 33: an app with the same name and url is already
+                // paired (Nostr Vault makes a new key per sign-in). The name
+                // is the app's own claim, so nothing is carried over here:
+                // Meshign asks the user, and only their tap moves the old
+                // row's trust to this key and removes the old row.
+                if let previous = repairedPredecessor(signer: signerPubkey, client: senderPubkey,
+                                                      name: cleanName, url: metadata.url) {
+                    SharedStorage.addRepairOffer(.init(signer: signerPubkey, newClient: senderPubkey,
+                                                       oldClient: previous.pubkey, createdAt: ts))
+                }
                 SharedStorage.setClientRelayUrls(
                     pubkey: senderPubkey,
                     relayUrls: [],
@@ -1000,6 +1011,20 @@ enum LightSigner {
             return .paired(isNew: !isExisting)
         }
         return gate ?? .busy
+    }
+
+    /// The row a secret-accepted `connect` from a new client key may be
+    /// replacing: the most recent row on this account whose app sent the
+    /// same name (after `cleanClientName`) and the same url. Nil when the
+    /// connect sent no name. Both values are public, so a match is only a
+    /// reason to ask the user (`RepairOffer`), never to grant trust.
+    static func repairedPredecessor(signer signerPubkey: String, client senderPubkey: String,
+                                    name: String?, url: String?) -> ClientPermissions? {
+        guard let name else { return nil }
+        return SharedStorage.getClientPermissions(forSigner: signerPubkey)
+            .filter { $0.pubkey != senderPubkey && $0.url == url
+                && cleanClientName($0.name)?.caseInsensitiveCompare(name) == .orderedSame }
+            .max { $0.lastSeen < $1.lastSeen }
     }
 
     /// `signerPubkey` is threaded from `handleRequest` so the activity entry
@@ -1017,8 +1042,14 @@ enum LightSigner {
             logger.notice("[LightSigner] not logged: \(result.method, privacy: .public) from unpaired client")
             return
         }
+        // A pending entry takes its request's id, so the entry can be
+        // dropped when the request is approved, denied or expires (issue 33:
+        // the log showed the same event as both pending and signed).
+        let entryId = result.status == "pending"
+            ? result.pendingRequestId.map(SharedStorage.pendingActivityId(for:)) ?? UUID().uuidString
+            : UUID().uuidString
         let entry = ActivityEntry(
-            id: UUID().uuidString,
+            id: entryId,
             method: result.method,
             eventKind: result.eventKind,
             clientPubkey: result.clientPubkey,

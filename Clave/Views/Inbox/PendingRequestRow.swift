@@ -106,10 +106,7 @@ struct PendingRequestRow: View {
     }
 
     private var relativeTime: String {
-        let date = Date(timeIntervalSince1970: request.timestamp)
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        return formatter.localizedString(for: date, relativeTo: Date())
+        RelativeTime.label(request.timestamp)
     }
 
     private func truncatedPubkey(_ hex: String) -> String {

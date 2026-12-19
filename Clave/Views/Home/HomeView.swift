@@ -4,6 +4,7 @@ struct HomeView: View {
     @Environment(AppState.self) private var appState
     @State private var clients: [ClientPermissions] = []
     @State private var activityLog: [ActivityEntry] = []
+    @State private var repairOffers: [SharedStorage.RepairOffer] = []
     @State private var clientToUnpair: ClientPermissions?
     @State private var showAddAccountSheet = false
     @State private var showAccountCapAlert = false
@@ -43,6 +44,10 @@ struct HomeView: View {
                         .padding(.top, 22)
                     FipsStatusRow(status: FipsHomeStatus(node.state))
                         .padding(.top, 18)
+                    ForEach(repairOffers) { offer in
+                        RepairOfferCard(offer: offer) { refreshData() }
+                            .padding(.top, 18)
+                    }
                     NightStats(items: [
                         .init(value: "\(clients.count)", label: clients.count == 1 ? "app paired" : "apps paired"),
                         .init(value: "\(signedTodayCount)", label: "signed today"),
@@ -105,6 +110,9 @@ struct HomeView: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .signingCompleted)) { _ in
+                refreshData()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .signerStorageChanged)) { _ in
                 refreshData()
             }
             .navigationDestination(for: AccountNavTarget.self) { target in
@@ -403,6 +411,7 @@ struct HomeView: View {
         // sees only the current account's activity.
         clients = SharedStorage.getClientPermissions(forSigner: appState.signerPubkeyHex)
         activityLog = SharedStorage.getActivityLog(for: appState.signerPubkeyHex)
+        repairOffers = SharedStorage.repairOffers(for: appState.signerPubkeyHex)
         #if DEBUG
         // Design stills: sample activity, in memory only (never stored).
         if ProcessInfo.processInfo.environment["MESHIGN_STILL"] == "home-demo" {
@@ -427,9 +436,6 @@ struct HomeView: View {
     }
 
     private func relativeTime(_ timestamp: Double) -> String {
-        let date = Date(timeIntervalSince1970: timestamp)
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        return formatter.localizedString(for: date, relativeTo: Date())
+        RelativeTime.label(timestamp)
     }
 }

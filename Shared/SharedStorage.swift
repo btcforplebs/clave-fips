@@ -19,6 +19,25 @@ enum SharedStorage {
         logger.notice("[Storage] logActivity: \(entry.method, privacy: .public) status=\(entry.status, privacy: .public) count \(before)→\(log.count)")
     }
 
+    /// The activity entry id for a request waiting on approval.
+    static func pendingActivityId(for requestId: String) -> String {
+        "pending-\(requestId)"
+    }
+
+    /// Drop the "pending" entry of a request that was approved, denied or
+    /// expired. Its outcome is logged on its own, so keeping both showed one
+    /// request twice (issue 33).
+    static func removePendingActivity(requestId: String) {
+        locked {
+            var log = getActivityLog()
+            let id = pendingActivityId(for: requestId)
+            let before = log.count
+            log.removeAll { $0.id == id && $0.status == "pending" }
+            guard log.count != before else { return }
+            save(log, forKey: SharedConstants.activityLogKey)
+        }
+    }
+
     static func getActivityLog() -> [ActivityEntry] {
         let log: [ActivityEntry] = load(forKey: SharedConstants.activityLogKey) ?? []
         logger.notice("[Storage] getActivityLog: \(log.count) entries")
@@ -107,12 +126,82 @@ enum SharedStorage {
         load(forKey: SharedConstants.connectedClientsKey) ?? []
     }
 
+    // MARK: - Re-pair offers (issue 33)
+
+    /// A new client key paired with the same app name and url as an older
+    /// row on the account. The user decides whether it is the same app.
+    struct RepairOffer: Codable, Equatable, Identifiable {
+        let signer: String
+        let newClient: String
+        let oldClient: String
+        let createdAt: Double
+        var id: String { "\(signer):\(newClient)" }
+    }
+
+    private static let repairOffersKey = "repairOffers"
+
+    static func addRepairOffer(_ offer: RepairOffer) {
+        locked {
+            var all: [RepairOffer] = load(forKey: repairOffersKey) ?? []
+            all.removeAll { $0.signer == offer.signer && $0.newClient == offer.newClient }
+            all.append(offer)
+            save(all, forKey: repairOffersKey)
+        }
+    }
+
+    /// Open offers for this account whose two rows both still exist.
+    static func repairOffers(for signer: String) -> [RepairOffer] {
+        let all: [RepairOffer] = load(forKey: repairOffersKey) ?? []
+        return all.filter {
+            $0.signer == signer
+                && getClientPermissions(signer: signer, client: $0.newClient) != nil
+                && getClientPermissions(signer: signer, client: $0.oldClient) != nil
+        }
+    }
+
+    static func dismissRepairOffer(_ offer: RepairOffer) {
+        locked {
+            var all: [RepairOffer] = load(forKey: repairOffersKey) ?? []
+            all.removeAll { $0.id == offer.id }
+            save(all, forKey: repairOffersKey)
+        }
+    }
+
+    /// The user said the new key is the same app: give it the old row's
+    /// trust, grants and name, then remove the old row. False when either
+    /// row is gone (unpaired meanwhile); the offer is dropped either way.
+    @discardableResult
+    static func acceptRepairOffer(_ offer: RepairOffer) -> Bool {
+        locked {
+            dismissRepairOffer(offer)
+            guard let old = getClientPermissions(signer: offer.signer, client: offer.oldClient),
+                  var new = getClientPermissions(signer: offer.signer, client: offer.newClient) else { return false }
+            new.trustLevel = old.trustLevel
+            new.kindOverrides = old.kindOverrides
+            new.methodPermissions = old.methodPermissions
+            new.v3KindScopePermissions = old.v3KindScopePermissions
+            new.name = old.name ?? new.name
+            if new.imageURL == nil { new.imageURL = old.imageURL }
+            saveClientPermissions(new)
+            removeClientPermissions(signer: offer.signer, client: offer.oldClient)
+            logger.notice("[Storage] re-pair confirmed: \(offer.oldClient.prefix(8), privacy: .public) -> \(offer.newClient.prefix(8), privacy: .public) trust=\(old.trustLevel.rawValue, privacy: .public)")
+            return true
+        }
+    }
+
     // MARK: - Pending Requests
 
     static func queuePendingRequest(_ request: PendingRequest) {
         var pending = getPendingRequests()
         pending.append(request)
-        if pending.count > 20 { pending = Array(pending.suffix(20)) }
+        if pending.count > 20 {
+            // Evicted requests can't be answered any more: drop their
+            // "pending" activity entries too, or they read pending forever.
+            for dropped in pending.prefix(pending.count - 20) {
+                removePendingActivity(requestId: dropped.id)
+            }
+            pending = Array(pending.suffix(20))
+        }
         save(pending, forKey: SharedConstants.pendingRequestsKey)
         postPendingRequestsUpdated()
     }
@@ -955,10 +1044,21 @@ enum SharedStorage {
 
     // MARK: - Helpers
 
+    /// Keys whose writes change what Home, Apps and Activity show.
+    private static let signerDataKeys: Set<String> = [
+        SharedConstants.activityLogKey,
+        SharedConstants.connectedClientsKey,
+        SharedConstants.clientPermissionsKey,
+        repairOffersKey,
+    ]
+
     private static func save<T: Encodable>(_ value: T, forKey key: String) {
         do {
             let data = try JSONEncoder().encode(value)
             defaults.set(data, forKey: key)
+            if signerDataKeys.contains(key) {
+                Task { @MainActor in SignerStorageChange.note() }
+            }
             logger.notice("[Storage] save OK: \(key, privacy: .public) (\(data.count) bytes)")
         } catch {
             logger.error("[Storage] save FAILED: \(key, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
@@ -984,4 +1084,30 @@ enum SharedStorage {
 // Currently only posted in-process (see SharedStorage.postPendingRequestsUpdated).
 extension Notification.Name {
     static let pendingRequestsUpdated = Notification.Name("pendingRequestsUpdated")
+}
+
+extension Notification.Name {
+    /// Posted (on main, at most every 0.2 s) after this process writes the
+    /// activity log or the paired apps. Issue 33: the door and other paths
+    /// write without posting `.signingCompleted`, so Home's counters lagged
+    /// the Apps list.
+    static let signerStorageChanged = Notification.Name("signerStorageChanged")
+}
+
+/// Coalesces storage writes into one `.signerStorageChanged` post: a single
+/// request writes the log and touches its app row back to back.
+@MainActor
+enum SignerStorageChange {
+    private static var scheduled = false
+
+    static func note() {
+        guard !scheduled else { return }
+        scheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            MainActor.assumeIsolated {
+                scheduled = false
+                NotificationCenter.default.post(name: .signerStorageChanged, object: nil)
+            }
+        }
+    }
 }

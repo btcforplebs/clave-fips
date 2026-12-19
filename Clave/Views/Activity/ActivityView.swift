@@ -69,6 +69,9 @@ struct ActivityView: View {
             .onReceive(NotificationCenter.default.publisher(for: .signingCompleted)) { _ in
                 refreshData()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .signerStorageChanged)) { _ in
+                refreshData()
+            }
         }
     }
 
