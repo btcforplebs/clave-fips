@@ -109,6 +109,7 @@ final class LiveLine {
             MainActor.assumeIsolated { self?.send(ParkWire.heartbeat(), activity: false) }
         }
         logger.notice("[live] open to :\(reg.port, privacy: .public)")
+        ParkLog.note("live line open")
     }
 
     /// Sends now, or once the line is up. A heartbeat is not `activity`.
@@ -143,6 +144,7 @@ final class LiveLine {
         if !outbox.isEmpty { touch(); return }
         endTask(bg); bg = .invalid
         logger.notice("[live] background time ended early: idle")
+        ParkLog.note("background time ended: idle")
     }
 
     /// When the app comes to the foreground: it no longer needs the
@@ -156,6 +158,7 @@ final class LiveLine {
     func close(_ why: String, keepBackgroundTime: Bool = false, keepOutbox: Bool = false) {
         guard conn != nil || bg != .invalid else { return }
         logger.notice("[live] closed: \(why, privacy: .public)")
+        ParkLog.note("live line closed: \(why)")
         hb?.invalidate(); hb = nil
         let c = conn
         conn = nil

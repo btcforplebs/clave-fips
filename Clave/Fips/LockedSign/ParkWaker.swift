@@ -61,6 +61,7 @@ final class ParkWaker {
             return
         }
         logger.notice("[wake] no frames (status \(status, privacy: .public)): the node may have restarted")
+        ParkLog.note("wake with no frames (status \(status)): registering again")
         await recover()
     }
 
@@ -72,7 +73,8 @@ final class ParkWaker {
     private func recover() async {
         let release = holdTime()
         defer { release() }
-        guard let r = await recovery.run(current: registration) else { return }
+        guard let r = await recovery.run(current: registration) else { ParkLog.note("register again: skipped or no answer"); return }
+        ParkLog.note("registered again (node restarted: \(r.changed))")
         registration = r.reg
         // A fresh line on the (maybe new) port: it takes the background time
         // and gets what the node held while nothing was registered.
@@ -86,7 +88,10 @@ final class ParkWaker {
     }
 
     private func refill() {
-        pool.refill(foreground: foreground()) { [weak self] have, added in self?.onParked?(have + added) }
+        pool.refill(foreground: foreground()) { [weak self] have, added in
+            ParkLog.note("refill: \(have) parked, \(added) added")
+            self?.onParked?(have + added)
+        }
     }
 }
 

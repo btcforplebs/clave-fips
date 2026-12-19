@@ -84,6 +84,7 @@ final class LockedSign {
     /// On launch and each time Meshign comes to the foreground.
     func foreground() async {
         useDoor()
+        ParkLog.note("foreground (locked signing \(isEnabled ? "on" : "off"))")
         let previous = registration ?? Self.savedRegistration
         guard let reg = await register() else {
             // The setting is off: the caption stays "Off.", not "not supported".
@@ -96,9 +97,11 @@ final class LockedSign {
         // A node restart while Meshign was away left every parked download
         // on a dead port or token: park them all again.
         if reg != previous {
+            ParkLog.note("foreground: new registration, parking every slot")
             pool.restart { [weak self] n in self?.state = .ready(parked: n) }
         } else {
             pool.refill(foreground: true) { [weak self] have, added in
+                ParkLog.note("foreground: \(have) parked, \(added) added")
                 self?.state = .ready(parked: have + added)
             }
         }
@@ -109,6 +112,7 @@ final class LockedSign {
     func backgroundEvents(_ identifier: String, completion: @escaping () -> Void) {
         handlers[identifier] = completion
         slots.attach(identifier)
+        ParkLog.note("background events for \(identifier)")
     }
 
     func sessionEventsDone(_ identifier: String) {
@@ -124,6 +128,7 @@ final class LockedSign {
         }
         if registration == nil { registration = reg }
         useDoor()
+        ParkLog.note("woke: \(body.count) bytes, status \(status), app state \(UIApplication.shared.applicationState.rawValue)")
         await waker.woke(body: body, status: status)
     }
 
@@ -218,12 +223,15 @@ final class LockedSign {
         let reply = await Task.detached { FipsNodeBridge.ask(req, timeout: 1) }.value
         switch reply.flatMap(ParkWire.parseRegister) {
         case .ok(let r):
+            ParkLog.note("registered: app port \(r.port)")
             registration = r
             Self.savedRegistration = r
             return r
         case .unsupported, .none:
+            ParkLog.note(reply == nil ? "register: no answer from FIPS Node" : "register: unsupported")
             state = .unsupported
         case .refused(let why):
+            ParkLog.note("register refused: \(why)")
             state = .failed(why)
         }
         return nil
@@ -345,8 +353,9 @@ final class URLSessionWakeSlots: NSObject, WakeSlots, URLSessionDownloadDelegate
 
     nonisolated func park(_ i: Int) {
         Task { @MainActor [weak self] in
-            guard let self, let url = self.owner?.parkedWaitURL(i) else { return }
+            guard let self, let url = self.owner?.parkedWaitURL(i) else { ParkLog.note("park slot \(i): no registration"); return }
             self.session(Self.prefix + "\(i)").downloadTask(with: url).resume()
+            ParkLog.note("park slot \(i) (app state \(UIApplication.shared.applicationState.rawValue))")
         }
     }
 
@@ -365,6 +374,8 @@ final class URLSessionWakeSlots: NSObject, WakeSlots, URLSessionDownloadDelegate
 
     nonisolated func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, (error as NSError).code != NSURLErrorCancelled else { return }
+        let e = error as NSError
+        ParkLog.note("download failed on \(s.configuration.identifier ?? "?"): \(e.domain) \(e.code)")
         Task { @MainActor [weak self] in await self?.owner?.downloadFailed() }
     }
 
