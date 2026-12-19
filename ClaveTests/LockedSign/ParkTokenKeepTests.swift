@@ -7,7 +7,7 @@ import XCTest
 /// which outlives a reinstall, not in UserDefaults, which doesn't.
 @MainActor
 final class ParkTokenKeepTests: XCTestCase {
-    private let keys = ["lockedSign.port", "lockedSign.token"]
+    private let keys = ["lockedSign.port", "lockedSign.token", "lockedSign.waitKey"]
 
     override func tearDown() async throws {
         LockedSign.savedRegistration = nil
@@ -15,11 +15,12 @@ final class ParkTokenKeepTests: XCTestCase {
     }
 
     func testTheParkTokenIsKeptInTheKeychainNotUserDefaults() {
-        LockedSign.savedRegistration = ParkWire.Registration(port: 51234, token: "tok-1")
+        LockedSign.savedRegistration = ParkWire.Registration(port: 51234, token: "tok-1", waitKey: "wk-1")
         XCTAssertEqual(SharedConstants.sharedDefaults.string(forKey: "lockedSign.token"), "tok-1")
         XCTAssertEqual(SharedConstants.sharedDefaults.integer(forKey: "lockedSign.port"), 51234)
         XCTAssertNil(UserDefaults.standard.string(forKey: "lockedSign.token"))
         XCTAssertEqual(LockedSign.savedRegistration?.token, "tok-1")
+        XCTAssertEqual(LockedSign.savedRegistration?.waitKey, "wk-1")
         LockedSign.savedRegistration = nil
         XCTAssertNil(SharedConstants.sharedDefaults.string(forKey: "lockedSign.token"))
     }
